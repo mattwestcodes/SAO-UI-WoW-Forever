@@ -26,6 +26,7 @@ local DEFAULTS = {
     threatBars = true,     -- enemy health bars take the threat color while you're in combat with them
     targetRed = true,      -- the enemy you have selected always shows a red bar
     plateMana = true,      -- slim mana bar under enemy nameplate health bars
+    playerCast = true,     -- SAO player cast bar (movable) instead of Blizzard's
     eliteBorders = true,   -- gold / silver / red borders for elite, rare and boss enemies
     guildNames = true,     -- <Guild> under player names (frames and nameplates)
     restZ = true,          -- floating Z's on the player frame while resting
@@ -3265,7 +3266,7 @@ local function AlignLines(mover)
     end
     for _, fr in pairs(frames) do add(fr) end
     add(partyContainer); add(raidAnchor)
-    for _, name in ipairs({ "SAOFramesMeter", "SAOFrames_SocialButton", "SAOFrames_LootAnchor" }) do add(_G[name]) end
+    for _, name in ipairs({ "SAOFramesMeter", "SAOFrames_SocialButton", "SAOFrames_LootAnchor", "SAOFrames_PlayerCast" }) do add(_G[name]) end
     return xs, ys
 end
 
@@ -3444,7 +3445,12 @@ local function StopDrag(self)
     self.dragging = nil
 end
 
+ns.PLAYER_CAST_POINT = { "BOTTOM", "BOTTOM", 0, 210, ui = true }
 local function Layout()
+    if ns.playerCastFrame then
+        ns.playerCastFrame:SetScale(db.scale)
+        ApplyPoint(ns.playerCastFrame, "playercast", ns.PLAYER_CAST_POINT)
+    end
     partyContainer:SetScale(db.scale * PARTY_SCALE)
     ApplyPoint(partyContainer, "party", PARTY_POINT)
     raidAnchor:SetScale(db.raidScale)
@@ -3510,6 +3516,7 @@ local function ApplyLock()
     for _, b in ipairs(raidButtons) do b:EnableMouse(db.locked) end
     UpdateGrid()
     if ns.MeterSetLocked then pcall(ns.MeterSetLocked, db.locked) end
+    if ns.PlayerCastSetLocked then pcall(ns.PlayerCastSetLocked, db.locked) end
     if ns.SocialSetLocked then pcall(ns.SocialSetLocked, db.locked) end
     if ns.LootSetLocked then pcall(ns.LootSetLocked, db.locked) end
     UpdateAll()
@@ -3603,6 +3610,7 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
+    print("  /sao castbar     - SAO player cast bar instead of Blizzard's (now " .. (db.playerCast ~= false and "on" or "off") .. ", needs /reload)")
     print("  /sao hplag       - measure the delay from a hit to the target's new health (20 s)")
     print("  /sao platemana   - slim power bar (mana/rage/energy) under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
     print("  /sao targetred   - the target frame's bar is always red on enemies (now " .. (db.targetRed and "on" or "off") .. ")")
@@ -4156,6 +4164,9 @@ local function HandleCommand(msg)
             Print(("%d damaging hits, %d health updates. Health arrived %s the hit: typical %.2f s; %d of %d within 0.1 s."):format(
                 #lf.hits, #lf.health, mid >= 0 and "after" or "before", math.abs(mid), within, #offs))
         end)
+    elseif cmd == "castbar" then
+        db.playerCast = db.playerCast == false
+        Print("SAO player cast bar " .. (db.playerCast and "on" or "off") .. " - /reload to apply.")
     elseif cmd == "platemana" then
         db.plateMana = db.plateMana == false
         for _, pl in pairs(plateByUnit) do if pl.ready then pcall(UpdatePower, pl) end end
@@ -4392,6 +4403,78 @@ local function Init()
         if cfg.unit ~= "player" then
             f:Hide()
         end
+    end
+
+    -- Player cast bar: our own SAO bar in place of Blizzard's, movable while unlocked.
+    if db.playerCast ~= false then
+        local ok, err = pcall(function()
+            local W, H = 220, 16
+            local pc = CreateFrame("Frame", "SAOFrames_PlayerCast", UIParent)
+            pc:SetSize(W + H + 8, H + 4)
+            pc:SetFrameStrata("MEDIUM")
+            pc:SetClampedToScreen(true)
+            pc:SetMovable(true)
+            pc.unit, pc.cfg = "player", { key = "playercast" }
+            pc.bar = pc -- AddCastBar anchors to f.bar
+            AddCastBar(pc, H + 6, -2, W, H) -- icon sits to the left of the bar
+            SetFont(pc.cast.text, 10, true)
+            pc.cast.text:SetWidth(W - 8)
+            -- Shown only while unlocked: a label so the empty spot can be found and dragged.
+            pc.label = pc:CreateFontString(nil, "OVERLAY")
+            SetFont(pc.label, 10, true)
+            pc.label:SetPoint("BOTTOM", pc, "TOP", 0, 2)
+            pc.label:SetText("PLAYER CAST BAR")
+            pc.label:Hide()
+            pc:SetScale(db.scale)
+            ApplyPoint(pc, "playercast", ns.PLAYER_CAST_POINT)
+            pc:RegisterForDrag("LeftButton")
+            pc:SetScript("OnDragStart", StartDrag)
+            pc:SetScript("OnDragStop", StopDrag)
+            pc:EnableMouse(false) -- (drag scripts turn mouse on; only while unlocked, see below)
+            for e in pairs(CAST_EVENTS) do pcall(pc.RegisterUnitEvent, pc, e, "player") end
+            pc:SetScript("OnEvent", function(self, event)
+                if not db.locked then return end -- unlocked: the bar is a placement preview
+                local okC, errC = pcall(OnCastEvent, self, event)
+                if not okC then LogError("player cast " .. tostring(event) .. ": " .. tostring(errC)) end
+            end)
+            ns.playerCastFrame = pc
+
+            function ns.PlayerCastSetLocked(locked)
+                pc:EnableMouse(not locked)
+                pc.label:SetShown(not locked)
+                local cb = pc.cast
+                if locked then
+                    cb.preview = nil
+                    cb:Hide()
+                    CheckCasting(pc)
+                else
+                    cb.preview = true
+                    cb.plainTiming = false
+                    cb:SetScript("OnUpdate", nil)
+                    cb.flash:Hide()
+                    cb:SetMinMaxValues(0, 1); cb:SetValue(0.6)
+                    cb:SetStatusBarColor(unpack(CAST_OK))
+                    cb.text:SetText("Drag to move")
+                    cb.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+                    cb:Show()
+                end
+            end
+            ns.PlayerCastSetLocked(db.locked)
+
+            -- Blizzard's player cast bar: stop it and keep it hidden (Edit Mode may show it).
+            local bliz = PlayerCastingBarFrame or CastingBarFrame
+            if bliz then
+                pcall(bliz.UnregisterAllEvents, bliz)
+                pcall(bliz.Hide, bliz)
+                if not ns.blizCastHooked then
+                    ns.blizCastHooked = true
+                    bliz:HookScript("OnShow", function(self)
+                        if db.playerCast ~= false then self:Hide() end
+                    end)
+                end
+            end
+        end)
+        if not ok then LogError("player cast bar: " .. tostring(err)) end
     end
 
     -- Target / focus cast bars: Blizzard's live inside the hidden TargetFrame / FocusFrame.
