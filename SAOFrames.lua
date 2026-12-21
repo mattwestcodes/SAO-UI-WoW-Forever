@@ -27,6 +27,8 @@ local DEFAULTS = {
     targetRed = true,      -- the enemy you have selected always shows a red bar
     plateMana = true,      -- slim mana bar under enemy nameplate health bars
     playerCast = true,     -- SAO player cast bar (movable) instead of Blizzard's
+    rareNotice = true,     -- "Rare enemy detected" system notice when a rare's nameplate appears
+    rareSound = true,      -- chime with that notice
     eliteBorders = true,   -- gold / silver / red borders for elite, rare and boss enemies
     guildNames = true,     -- <Guild> under player names (frames and nameplates)
     restZ = true,          -- floating Z's on the player frame while resting
@@ -1749,14 +1751,159 @@ local STYLES = {
     rareelite = { edge = GOLD,    border = SILVER },
     worldboss = { edge = BOSSRED, border = GOLD },
 }
+
+-- Rares: on top of the border, a diamond at each tip of the bar (silver; gold for rare
+-- elites) and a small RARE tag in front of the name. The bar itself is unchanged.
+local DIAMOND_SILVER, DIAMOND_GOLD = { 0.88, 0.92, 0.98 }, { 1, 0.82, 0.3 }
+local function RareDecor(f, kind)
+    local d = f.rareDecor
+    if not kind then
+        if d and d.shown then
+            d.left:Hide(); d.right:Hide(); d.tag:Hide()
+            if d.namePoint then
+                f.name:ClearAllPoints()
+                f.name:SetPoint(unpack(d.namePoint))
+            end
+            d.shown = false
+        end
+        return
+    end
+    if not d then
+        d = {}
+        local layer = f.barText or f.bar
+        local midY = -math.floor(f.bar:GetHeight() * 26 / 64 + 0.5) -- centre of the bar's thick part
+        local function Diamond()
+            local t = layer:CreateTexture(nil, "OVERLAY", nil, 6)
+            t:SetColorTexture(1, 1, 1, 1)
+            t:SetSize(7, 7)
+            t:SetRotation(math.rad(45))
+            return t
+        end
+        d.left = Diamond()
+        d.left:SetPoint("CENTER", f.bar, "TOPLEFT", 1, midY)
+        d.right = Diamond()
+        if f.badge then
+            d.right:SetPoint("CENTER", f.badge, "RIGHT", 0, 0)
+        else
+            d.right:SetPoint("CENTER", f.bar, "TOPRIGHT", -1, midY)
+        end
+        d.tag = CreateFrame("Frame", nil, f)
+        d.tag:EnableMouse(false)
+        d.tag:SetFrameLevel(f.bar:GetFrameLevel() + 4)
+        d.tag.bg = d.tag:CreateTexture(nil, "BACKGROUND")
+        d.tag.bg:SetAllPoints()
+        d.tag.text = d.tag:CreateFontString(nil, "OVERLAY")
+        SetFont(d.tag.text, 8, true)
+        d.tag.text:SetShadowOffset(0, 0)
+        d.tag.text:SetPoint("CENTER", 0, 0)
+        d.tag:SetHeight(11)
+        local p1, rel, p2, x, y = f.name:GetPoint(1)
+        if p1 then d.namePoint = { p1, rel, p2, x, y } end
+        f.rareDecor = d
+    end
+    local c = kind == "rareelite" and DIAMOND_GOLD or DIAMOND_SILVER
+    d.left:SetVertexColor(c[1], c[2], c[3], 1)
+    d.right:SetVertexColor(c[1], c[2], c[3], 1)
+    d.tag.bg:SetColorTexture(c[1], c[2], c[3], 0.95)
+    d.tag.text:SetTextColor(0.1, 0.12, 0.15)
+    d.tag.text:SetText(kind == "rareelite" and "RARE ELITE" or "RARE")
+    d.tag:SetWidth(math.ceil(d.tag.text:GetStringWidth()) + 8)
+    -- tag goes where the name started; the name moves right to make room
+    if d.namePoint then
+        local p = d.namePoint
+        f.name:ClearAllPoints()
+        f.name:SetPoint(p[1], p[2] or f, p[3], p[4] + d.tag:GetWidth() + 4, p[5])
+        d.tag:ClearAllPoints()
+        d.tag:SetPoint("RIGHT", f.name, "LEFT", -4, 0)
+    end
+    d.left:Show(); d.right:Show(); d.tag:Show()
+    d.shown = true
+end
+
+-- "Rare enemy detected" SAO system notice when a rare's nameplate first appears
+-- (toggle: /sao rarenotice). Each rare is announced once per 5 minutes.
+local noticeSeen, notice = {}, nil
+local function RareNotice(u, kind)
+    if db.rareNotice == false then return end
+    local key = Plain(UnitGUID(u)) or Plain(UnitName(u))
+    local now = GetTime()
+    if key then
+        if noticeSeen[key] and now - noticeSeen[key] < 300 then return end
+        noticeSeen[key] = now
+    elseif notice and notice.shownAt and now - notice.shownAt < 20 then
+        return -- can't tell rares apart: at most one notice per 20 s
+    end
+    if not notice then
+        notice = CreateFrame("Frame", "SAOFrames_RareNotice", UIParent)
+        notice:SetSize(280, 58)
+        notice:SetPoint("TOP", UIParent, "TOP", 0, -110)
+        notice:SetFrameStrata("HIGH")
+        notice:EnableMouse(false)
+        local bg = notice:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.92, 0.94, 0.97, 0.96)
+        notice.top = notice:CreateTexture(nil, "BORDER")
+        notice.top:SetPoint("TOPLEFT"); notice.top:SetPoint("TOPRIGHT")
+        notice.top:SetHeight(3)
+        notice.head = notice:CreateFontString(nil, "OVERLAY")
+        SetFont(notice.head, 9, true)
+        notice.head:SetShadowOffset(0, 0)
+        notice.head:SetTextColor(0.36, 0.4, 0.46)
+        notice.head:SetPoint("TOPLEFT", 12, -9)
+        notice.head:SetText("SYSTEM  NOTICE")
+        notice.title = notice:CreateFontString(nil, "OVERLAY")
+        SetFont(notice.title, 13, true)
+        notice.title:SetShadowOffset(0, 0)
+        notice.title:SetTextColor(0.1, 0.12, 0.15)
+        notice.title:SetPoint("TOPLEFT", notice.head, "BOTTOMLEFT", 0, -3)
+        notice.sub = notice:CreateFontString(nil, "OVERLAY")
+        SetFont(notice.sub, 10)
+        notice.sub:SetShadowOffset(0, 0)
+        notice.sub:SetTextColor(0.25, 0.28, 0.33)
+        notice.sub:SetPoint("TOPLEFT", notice.title, "BOTTOMLEFT", 0, -2)
+        notice.sub:SetWidth(256)
+        notice.sub:SetJustifyH("LEFT")
+        notice.sub:SetWordWrap(false)
+        notice:SetScript("OnUpdate", function(self)
+            local t = GetTime() - self.shownAt
+            if t < 0.25 then
+                self:SetAlpha(t / 0.25)
+                self:SetPoint("TOP", UIParent, "TOP", 0, -110 + (0.25 - t) * 24)
+            elseif t < 4.5 then
+                self:SetAlpha(1)
+                self:SetPoint("TOP", UIParent, "TOP", 0, -110)
+            elseif t < 5 then
+                self:SetAlpha((5 - t) / 0.5)
+            else
+                self:Hide()
+            end
+        end)
+        notice:Hide()
+    end
+    local c = kind == "rareelite" and DIAMOND_GOLD or DIAMOND_SILVER
+    notice.top:SetColorTexture(c[1], c[2], c[3], 1)
+    notice.title:SetText(kind == "rareelite" and "Rare elite enemy detected" or "Rare enemy detected")
+    local lv = UnitLevel(u)
+    if not IsSecret(lv) and (not lv or lv <= 0) then lv = "??" end
+    if not pcall(notice.sub.SetFormattedText, notice.sub, "%s  -  Lv %s", UnitName(u), lv) then
+        notice.sub:SetText("")
+    end
+    notice.shownAt = now
+    notice:SetAlpha(0)
+    notice:Show()
+    if db.rareSound ~= false and PlaySound then
+        pcall(PlaySound, SOUNDKIT and SOUNDKIT.MAP_PING or 3175, "SFX")
+    end
+end
 UpdateClassification = function(f, u)
     if not f.eliteEdge then return end
-    local style
+    local style, rare
     if db.eliteBorders and (f.kind == "enemy" or f.kind == "tot") and not f.preview
         and not Plain(UnitIsPlayer(u)) and CanAttack(u) then -- enemies only (not friendly elite guards)
         local ok, cls = pcall(UnitClassification, u)
         cls = ok and Plain(cls) or nil
         style = cls and STYLES[cls]
+        if cls == "rare" or cls == "rareelite" then rare = cls end
         -- Bosses report "elite" with level -1 (skull) on many clients.
         if cls == "elite" then
             local lv = Plain(UnitLevel(u))
@@ -1774,6 +1921,17 @@ UpdateClassification = function(f, u)
         f.barBorder:SetVertexColor(0.88, 0.92, 0.96, 0.95)
     end
     f.eliteStyled = style ~= nil
+    if f.kind == "enemy" and f.name and f.bar then
+        local okD, errD = pcall(RareDecor, f, rare)
+        if not okD then LogError("rare decor: " .. tostring(errD)) end
+        if rare and f.isPlate and not Plain(UnitIsDeadOrGhost(u)) and f.rareAnnounced ~= u then
+            f.rareAnnounced = u
+            local okN, errN = pcall(RareNotice, u, rare)
+            if not okN then LogError("rare notice: " .. tostring(errN)) end
+        elseif not rare then
+            f.rareAnnounced = nil
+        end
+    end
 end
 end -- classification
 
@@ -2738,6 +2896,7 @@ local function OnPlateRemoved(unit)
             if f.cast then f.cast:ClearAllPoints(); f.cast:SetPoint("TOPLEFT", f.bar, "TOPLEFT", 16, -15) end
         end
         f.threatColored = false
+        f.rareAnnounced = nil
         local uf = f:GetParent().UnitFrame
         if uf then pcall(uf.SetAlpha, uf, 1) end
     end
@@ -3610,6 +3769,8 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
+    print("  /sao rarenotice  - \"Rare enemy detected\" notice when a rare appears (now " .. (db.rareNotice ~= false and "on" or "off") .. ")")
+    print("  /sao raresound   - chime with the rare notice (now " .. (db.rareSound ~= false and "on" or "off") .. ")")
     print("  /sao castbar     - SAO player cast bar instead of Blizzard's (now " .. (db.playerCast ~= false and "on" or "off") .. ", needs /reload)")
     print("  /sao hplag       - measure the delay from a hit to the target's new health (20 s)")
     print("  /sao platemana   - slim power bar (mana/rage/energy) under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
@@ -3740,7 +3901,7 @@ local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
 local function BuildOptions()
     local f = CreateFrame("Frame", "SAOFramesOptions", UIParent)
-    f:SetSize(620, 856)
+    f:SetSize(620, 880)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -3852,6 +4013,7 @@ local function BuildOptions()
     Place(OptCheck(f, "Color enemy health bars by threat", function() return db.threatBars end, function() Run("threatbars") end))
     Place(OptCheck(f, "Target frame bar always red on enemies", function() return db.targetRed end, function() Run("targetred") end))
     Place(OptCheck(f, "Power bars under enemy nameplates", function() return db.plateMana ~= false end, function() Run("platemana") end))
+    Place(OptCheck(f, "Rare enemy system notice", function() return db.rareNotice ~= false end, function() Run("rarenotice") end))
     Place(OptCheck(f, "Dark background behind frames", function() return db.background end, function() Run("bg") end))
     Place(OptCheck(f, "Smooth bar animation", function() return db.smooth end, function() Run("smooth") end))
     Place(OptCheck(f, "Hide Blizzard unit and raid frames (reloads UI)", function() return db.hideBlizzard end,
@@ -4164,6 +4326,12 @@ local function HandleCommand(msg)
             Print(("%d damaging hits, %d health updates. Health arrived %s the hit: typical %.2f s; %d of %d within 0.1 s."):format(
                 #lf.hits, #lf.health, mid >= 0 and "after" or "before", math.abs(mid), within, #offs))
         end)
+    elseif cmd == "rarenotice" then
+        db.rareNotice = db.rareNotice == false
+        Print("rare enemy system notice " .. (db.rareNotice and "on." or "off."))
+    elseif cmd == "raresound" then
+        db.rareSound = db.rareSound == false
+        Print("rare notice chime " .. (db.rareSound and "on." or "off."))
     elseif cmd == "castbar" then
         db.playerCast = db.playerCast == false
         Print("SAO player cast bar " .. (db.playerCast and "on" or "off") .. " - /reload to apply.")
