@@ -1,5 +1,21 @@
 # SAO Frames
 
+## v1.6.3
+**Fixes**
+- **Fixed: invisible boxes building up on screen and blocking clicks.** Over a play session, nameplate buff/debuff rows could be left behind when their nameplate went away, staying invisible but still catching clicks, until large parts of the screen couldn't be clicked without a /reload. They now always disappear with their nameplate and never take mouse clicks.
+- Closed a remaining gap where a hidden Blizzard damage meter row could stay clickable.
+- Disabling or logging out no longer resets nameplate settings the addon never changed (e.g. Blizzard's class-coloured friendly names).
+- Errors in frequently-running code are now caught and logged once (`/sao errors`) instead of repeating and triggering the game's "large number of errors" warning.
+- The target frame's red bar works even when the game hides whether a mob is attackable.
+- Quest window buttons can no longer lose their position.
+
+**Changes**
+- Frame placement: while unlocked, a **SNAP: ON / OFF** button sits at the top of the screen. Dragged frames show red guide lines when an edge or center lines up with another SAO frame or the screen center (like Blizzard's Edit Mode), and snap to it when close. Otherwise they snap by their nearest edge or center to the grid. A blue outline shows where the frame will land. Default grid is now 16.
+- Friendly nameplates in dungeons and raids (Blizzard's own) use class-coloured health bars and hide realm names (`/sao dungeonplates`).
+
+**New commands**
+- `/sao blockers` lists any invisible frames catching clicks; `/sao blockers fix` makes them click-through until /reload.
+
 ## v1.6.2
 **Fixes**
 - Right-click (targeting, looting) no longer randomly stops working until a /reload. Blizzard's hidden damage meter kept adding invisible rows that caught clicks.
