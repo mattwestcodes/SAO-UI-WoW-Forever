@@ -3603,6 +3603,7 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
+    print("  /sao hplag       - measure how often the game sends your target's health (20 s)")
     print("  /sao platemana   - slim power bar (mana/rage/energy) under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
     print("  /sao targetred   - the target frame's bar is always red on enemies (now " .. (db.targetRed and "on" or "off") .. ")")
     print("  /sao threat  - toggle threat glow (now " .. (db.threat and "on" or "off") .. ")")
@@ -4111,6 +4112,34 @@ local function HandleCommand(msg)
             if i > 6 then break end
             print("   " .. line)
         end
+    elseif cmd == "hplag" then
+        -- Measure how often the game sends the target's health (UNIT_HEALTH), to tell
+        -- addon lag from server update cadence. Runs 20 s; fight something meanwhile.
+        if not ns.hpLagFrame then
+            local lf = CreateFrame("Frame")
+            lf:SetScript("OnEvent", function(self)
+                local t = GetTime()
+                if self.last then self.gaps[#self.gaps + 1] = t - self.last end
+                self.last = t
+            end)
+            ns.hpLagFrame = lf
+        end
+        local lf = ns.hpLagFrame
+        lf.gaps, lf.last = {}, nil
+        lf:UnregisterAllEvents()
+        lf:RegisterUnitEvent("UNIT_HEALTH", "target")
+        Print("measuring the target's health updates for 20 s - keep hitting it (or let it hit you).")
+        C_Timer.After(20, function()
+            lf:UnregisterAllEvents()
+            local g = lf.gaps
+            if #g < 3 then Print("too few health updates to measure (" .. #g .. "). Try again while fighting.") return end
+            table.sort(g)
+            local sum = 0
+            for _, v in ipairs(g) do sum = sum + v end
+            Print(("%d health updates: typical gap %.2f s, shortest %.2f s, average %.2f s."):format(
+                #g + 1, g[math.floor(#g / 2) + 1], g[1], sum / #g))
+            Print("If the typical gap is ~0.3 s or more, the game itself only sends health that often.")
+        end)
     elseif cmd == "platemana" then
         db.plateMana = db.plateMana == false
         for _, pl in pairs(plateByUnit) do if pl.ready then pcall(UpdatePower, pl) end end
