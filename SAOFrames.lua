@@ -223,7 +223,7 @@ local function HealthPercent(u, cur, max)
     end
     if UnitHealthPercent then
         local scale = CurveConstants and CurveConstants.ScaleTo100
-        local ok, p = pcall(UnitHealthPercent, u, false, scale)
+        local ok, p = pcall(UnitHealthPercent, u, true, scale)
         if ok and scale then return p end
         if ok and not IsSecret(p) and p then return p * 100 end
     end
@@ -580,7 +580,7 @@ local function ColorHealth(f, u, cur, max)
         return
     end
     if healthCurve then
-        local ok, col = pcall(UnitHealthPercent, u, false, healthCurve)
+        local ok, col = pcall(UnitHealthPercent, u, true, healthCurve)
         if ok and col and pcall(SetBarColorObj, f.bar, col) then
             return
         end
