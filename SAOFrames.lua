@@ -25,6 +25,7 @@ local DEFAULTS = {
     hideRaidTools = true,  -- hide Blizzard's raid tools tab on the left screen edge
     threatBars = true,     -- enemy health bars take the threat color while you're in combat with them
     targetRed = true,      -- the enemy you have selected always shows a red bar
+    plateMana = true,      -- slim mana bar under enemy nameplate health bars
     eliteBorders = true,   -- gold / silver / red borders for elite, rare and boss enemies
     guildNames = true,     -- <Guild> under player names (frames and nameplates)
     restZ = true,          -- floating Z's on the player frame while resting
@@ -1255,13 +1256,27 @@ local function UpdatePower(f)
     if not u or not UnitExists(u) then return end
 
     local show = true
-    if f.compact and not db.raidPowerAll and not f.preview then
+    if f.plateManaBar then
+        -- Nameplates: only enemies that use mana. If the game hides the power type
+        -- (secret, in combat), keep whatever was decided before.
+        local token = select(2, UnitPowerType(u))
+        if IsSecret(token) then
+            show = p:IsShown()
+        else
+            show = db.plateMana ~= false and token == "MANA" and CanAttack(u)
+        end
+    elseif f.compact and not db.raidPowerAll and not f.preview then
         -- Healers only; with no roles assigned (common outside LFG), anyone using mana.
         local role = Plain(UnitGroupRolesAssigned(u))
         show = role == "HEALER" or ((role == nil or role == "NONE") and Plain(select(2, UnitPowerType(u))) == "MANA")
     end
     local max = UnitPowerMax(u)
     if not IsSecret(max) and (not max or max <= 0) then show = false end
+    if f.plateManaBar and f.cast and p:IsShown() ~= show then
+        -- cast bar sits just below the mana bar while it's shown
+        f.cast:ClearAllPoints()
+        f.cast:SetPoint("TOPLEFT", f.bar, "TOPLEFT", 16, show and -19 or -15)
+    end
     p:SetShown(show)
     if not show then return end
 
@@ -2564,6 +2579,26 @@ local function CreatePlate(plate)
 
     AddCastBar(f, 16, -15, PLATE_BAR_W - 22, 10)
 
+    -- Slim mana bar tucked under the thick left part of the health bar (the art steps
+    -- down to a thin tail at ~72% of its width). Enemies with mana only; see UpdatePower.
+    do
+        local pw = CreateFrame("StatusBar", nil, f)
+        pw:SetPoint("TOPLEFT", f.bar, "TOPLEFT", 4, -14)
+        pw:SetSize(math.floor(PLATE_BAR_W * 0.68), 3)
+        pw:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+        pw:SetMinMaxValues(0, 1)
+        pw:SetValue(1)
+        local edge = pw:CreateTexture(nil, "BACKGROUND", nil, 0)
+        edge:SetPoint("TOPLEFT", -1, 1); edge:SetPoint("BOTTOMRIGHT", 1, -1)
+        edge:SetColorTexture(0, 0, 0, 0.75)
+        local bg = pw:CreateTexture(nil, "BACKGROUND", nil, 1)
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.08, 0.1, 0.16, 0.85)
+        pw:Hide()
+        f.power = pw
+        f.plateManaBar = true
+    end
+
     f.debuffs = AddAuraRow(f, PLATE_DEBUFFS, true, false)
     f.debuffs[1]:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 4, 3)
     if AttachAuraContainers(f, {
@@ -2696,6 +2731,10 @@ local function OnPlateRemoved(unit)
         if f.threatText then f.threatText:Hide() end
         if f.threatGlow then f.threatGlow:Hide() end
         if f.cast then f.cast.plainTiming = false; f.cast.interruptedAt = nil; f.cast:Hide() end
+        if f.plateManaBar and f.power:IsShown() then
+            f.power:Hide()
+            if f.cast then f.cast:ClearAllPoints(); f.cast:SetPoint("TOPLEFT", f.bar, "TOPLEFT", 16, -15) end
+        end
         f.threatColored = false
         local uf = f:GetParent().UnitFrame
         if uf then pcall(uf.SetAlpha, uf, 1) end
@@ -2829,7 +2868,8 @@ local function InitNameplates()
     ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     ev.cvarsApplied = not InCombatLockdown()
     for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_AURA", "UNIT_NAME_UPDATE",
-                         "UNIT_LEVEL", "UNIT_FACTION", "UNIT_THREAT_LIST_UPDATE" }) do
+                         "UNIT_LEVEL", "UNIT_FACTION", "UNIT_THREAT_LIST_UPDATE",
+                         "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }) do
         ev:RegisterEvent(e)
     end
     for e in pairs(CAST_EVENTS) do pcall(ev.RegisterEvent, ev, e) end
@@ -2844,6 +2884,8 @@ local function InitNameplates()
             f.auraDirty = true
         elseif event == "UNIT_THREAT_LIST_UPDATE" then
             UpdateThreat(f)
+        elseif POWER_EVENTS[event] then
+            UpdatePower(f)
         else
             UpdatePlate(f)
         end
@@ -3560,6 +3602,7 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
+    print("  /sao platemana   - slim mana bar under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
     print("  /sao targetred   - the target frame's bar is always red on enemies (now " .. (db.targetRed and "on" or "off") .. ")")
     print("  /sao threat  - toggle threat glow (now " .. (db.threat and "on" or "off") .. ")")
     print("  /sao tank    - threat role: auto / tank / dps (now " .. db.threatRole .. ")")
@@ -3687,7 +3730,7 @@ local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
 local function BuildOptions()
     local f = CreateFrame("Frame", "SAOFramesOptions", UIParent)
-    f:SetSize(620, 832)
+    f:SetSize(620, 856)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -3798,6 +3841,7 @@ local function BuildOptions()
     Place(OptCheck(f, "Elite / rare / boss borders", function() return db.eliteBorders end, function() Run("elite") end))
     Place(OptCheck(f, "Color enemy health bars by threat", function() return db.threatBars end, function() Run("threatbars") end))
     Place(OptCheck(f, "Target frame bar always red on enemies", function() return db.targetRed end, function() Run("targetred") end))
+    Place(OptCheck(f, "Mana bars under enemy nameplates", function() return db.plateMana ~= false end, function() Run("platemana") end))
     Place(OptCheck(f, "Dark background behind frames", function() return db.background end, function() Run("bg") end))
     Place(OptCheck(f, "Smooth bar animation", function() return db.smooth end, function() Run("smooth") end))
     Place(OptCheck(f, "Hide Blizzard unit and raid frames (reloads UI)", function() return db.hideBlizzard end,
@@ -4066,6 +4110,10 @@ local function HandleCommand(msg)
             if i > 6 then break end
             print("   " .. line)
         end
+    elseif cmd == "platemana" then
+        db.plateMana = db.plateMana == false
+        for _, pl in pairs(plateByUnit) do if pl.ready then pcall(UpdatePower, pl) end end
+        Print("mana bars on enemy nameplates " .. (db.plateMana and "on." or "off."))
     elseif cmd == "targetred" then
         db.targetRed = not db.targetRed
         for _, fr in pairs(frames) do fr.threatColored = false end
