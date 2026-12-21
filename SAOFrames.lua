@@ -21,7 +21,7 @@ local DEFAULTS = {
     saoFont = true,        -- use Fonts\SAOUI.ttf (SAO-style font) when the file is present
     grid = true,           -- show alignment grid while unlocked
     snap = true,           -- snap dropped frames to the grid
-    gridSize = 32,         -- grid spacing (UI units)
+    gridSize = 16,         -- grid spacing (UI units)
     hideRaidTools = true,  -- hide Blizzard's raid tools tab on the left screen edge
     threatBars = true,     -- enemy health bars take the threat color while you're in combat with them
     targetRed = true,      -- the enemy you have selected always shows a red bar
@@ -989,7 +989,9 @@ end)()
 -- cooldown swipe, timer text and stack count; we only build and register them.
 local function StyleContainerIcon(button, opts)
     button:SetSize(opts.size, opts.size)
-    if button.SetMouseClickEnabled then
+    if opts.noMouse then
+        pcall(button.EnableMouse, button, false) -- nameplate icons: fully click- and hover-through
+    elseif button.SetMouseClickEnabled then
         pcall(button.SetMouseClickEnabled, button, false) -- clicks pass through; hover keeps the aura tooltip
     else
         pcall(button.EnableMouse, button, false)
@@ -1081,6 +1083,8 @@ local function MakeAuraContainer(opts)
         return nil
     end
     holder.container, holder.filter = c, opts.filter
+    pcall(holder.EnableMouse, holder, false)
+    pcall(c.EnableMouse, c, false)
     return holder
 end
 
@@ -1112,7 +1116,7 @@ AttachAuraContainers = function(f, rows, parent)
             parent = parent or f, size = r.size, max = r.max,
             filter = r.kind == "buffs" and "HELPFUL" or (r.filter or "HARMFUL"),
             isBuff = r.kind == "buffs", timer = r.timer, timerInside = r.timerInside, growUp = r.growUp,
-            growLeft = r.growLeft,
+            growLeft = r.growLeft, noMouse = f.isPlate,
         })
         if not h then
             for _, old in ipairs(holders) do old:Hide() end
@@ -2573,7 +2577,19 @@ local function CreatePlate(plate)
         { kind = "buffs", role = "friendly", size = 16, max = 4,
           point = { "TOPLEFT", f.bar, "BOTTOMLEFT", 0, -3 } },
     }, UIParent) then
-        for _, h in ipairs(f.auraHolders) do h:SetFrameStrata("MEDIUM"); h:Hide() end
+        ns.plateHolders = ns.plateHolders or {}
+        for _, h in ipairs(f.auraHolders) do
+            h:SetFrameStrata("MEDIUM"); h:Hide()
+            ns.plateHolders[h] = f
+        end
+        -- These rows sit on UIParent, so they don't vanish with the plate by themselves:
+        -- hide them the moment the plate frame stops being visible.
+        f:HookScript("OnHide", function(self)
+            for _, h in ipairs(self.auraHolders) do
+                pcall(SetContainerUnit, h, nil)
+                h:Hide()
+            end
+        end)
     end
 
     local uf = plate.UnitFrame
@@ -2669,6 +2685,9 @@ local function OnPlateRemoved(unit)
     iconCache[unit] = nil
     for _, flt in ipairs(PLATE_FILTERS) do listCache[unit .. "|" .. flt] = nil end
     if f then
+        if f.auraHolders then
+            for _, h in ipairs(f.auraHolders) do pcall(SetContainerUnit, h, nil); h:Hide() end
+        end
         f.unit = nil
         f.cacheKeep = nil
         f:Hide()
@@ -2678,9 +2697,6 @@ local function OnPlateRemoved(unit)
         if f.threatGlow then f.threatGlow:Hide() end
         if f.cast then f.cast.plainTiming = false; f.cast.interruptedAt = nil; f.cast:Hide() end
         f.threatColored = false
-        if f.auraHolders then
-            for _, h in ipairs(f.auraHolders) do SetContainerUnit(h, nil); h:Hide() end
-        end
         local uf = f:GetParent().UnitFrame
         if uf then pcall(uf.SetAlpha, uf, 1) end
     end
@@ -3156,15 +3172,78 @@ UpdateGrid = function()
     end
 end
 
--- Move a dropped frame so its top-left corner sits on the nearest grid point.
-SnapToGrid = function(frame)
-    local left, top = frame:GetLeft(), frame:GetTop()
-    if not left or not top then return end
+-- Where a frame would snap to: whichever of its edges or its center is closest to a grid
+-- line (or the screen edge) wins, per axis. Returns its new left/top in UIParent units,
+-- plus its size, or nil if the frame has no position yet.
+local function SnapTarget(frame)
+    local left, top, right, bottom = frame:GetLeft(), frame:GetTop(), frame:GetRight(), frame:GetBottom()
+    if not (left and top and right and bottom) then return end
     local ratio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale() -- frame units -> UIParent units
+    left, top, right, bottom = left * ratio, top * ratio, right * ratio, bottom * ratio
+    local w, h = right - left, top - bottom
     local size = db.gridSize
-    local cx, cy = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
-    local x = cx + math.floor((left * ratio - cx) / size + 0.5) * size
-    local y = cy + math.floor((top * ratio - cy) / size + 0.5) * size
+    local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+    local function Axis(lo, hi, c, edgeLo, edgeHi)
+        local best, bestD
+        -- candidates: low edge, middle, high edge (offset from the low edge)
+        for _, off in ipairs({ 0, (hi - lo) / 2, hi - lo }) do
+            local v = lo + off
+            local g = c + math.floor((v - c) / size + 0.5) * size
+            local d = math.abs(g - v)
+            if not bestD or d < bestD then best, bestD = g - off, d end
+        end
+        -- screen edges pull the matching frame edge
+        if math.abs(lo - edgeLo) < bestD then best, bestD = edgeLo, math.abs(lo - edgeLo) end
+        if math.abs(hi - edgeHi) < bestD then best = edgeHi - (hi - lo) end
+        return best
+    end
+    local x = Axis(left, right, W / 2, 0, W)
+    local yb = Axis(bottom, top, H / 2, 0, H) -- bottom edge result
+    return x, yb + h, w, h, ratio
+end
+
+-- Live preview while dragging: an outline shows where the frame will land. Hold Shift
+-- to place freely (no snap).
+local ghost
+function ns.SnapPreview(frame)
+    if not db.snap then return end
+    if not ghost then
+        ghost = CreateFrame("Frame", "SAOFrames_SnapGhost", UIParent)
+        ghost:SetFrameStrata("TOOLTIP")
+        ghost:EnableMouse(false)
+        local fill = ghost:CreateTexture(nil, "BACKGROUND")
+        fill:SetAllPoints()
+        fill:SetColorTexture(0.55, 0.85, 1, 0.12)
+        for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 },
+                                { "TOPLEFT", "BOTTOMLEFT", 1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1 } }) do
+            local t = ghost:CreateTexture(nil, "BORDER")
+            t:SetColorTexture(0.55, 0.85, 1, 0.9)
+            t:SetPoint(side[1]); t:SetPoint(side[2])
+            if side[3] then t:SetWidth(1) else t:SetHeight(1) end
+        end
+        ghost:SetScript("OnUpdate", function(self)
+            local fr = self.target
+            if not fr or not fr:IsVisible() or not IsMouseButtonDown() then self:Hide() return end
+            if IsShiftKeyDown() then self:SetAlpha(0) return end
+            local x, y, w, h = SnapTarget(fr)
+            if not x then self:SetAlpha(0) return end
+            self:SetAlpha(1)
+            self:ClearAllPoints()
+            self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+            self:SetSize(w, h)
+        end)
+    end
+    ghost.target = frame
+    ghost:SetAlpha(0)
+    ghost:Show()
+end
+
+-- Move a dropped frame to its snap target (Shift held: leave it where it was dropped).
+SnapToGrid = function(frame)
+    if ghost then ghost:Hide(); ghost.target = nil end
+    if IsShiftKeyDown() then return end
+    local x, y, _, _, ratio = SnapTarget(frame)
+    if not x then return end
     frame:ClearAllPoints()
     frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / ratio, y / ratio)
 end
@@ -3176,11 +3255,14 @@ local function StartDrag(self)
     local mover = self.cfg and (self.cfg.party and partyContainer or self.cfg.tot and frames.target) or self
     mover:StartMoving()
     self.dragging = mover
+    ns.SnapPreview(mover)
 end
 
 local function StopDrag(self)
     local mover = self.dragging
     if not mover then return end
+    local g = _G.SAOFrames_SnapGhost
+    if g then g:Hide() end
     if InCombatLockdown() then self.dragging = nil return end
     mover:StopMovingOrSizing()
     mover:SetUserPlaced(false)
@@ -3348,6 +3430,7 @@ local function Help()
     print("  /sao clickthrough - friendly nameplates ignore clicks (now " .. (db.friendlyClickThrough ~= false and "on" or "off") .. ")")
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
+    print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
     print("  /sao targetred   - the target frame's bar is always red on enemies (now " .. (db.targetRed and "on" or "off") .. ")")
     print("  /sao threat  - toggle threat glow (now " .. (db.threat and "on" or "off") .. ")")
     print("  /sao tank    - threat role: auto / tank / dps (now " .. db.threatRole .. ")")
@@ -3834,6 +3917,17 @@ local function HandleCommand(msg)
         local foci = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
         if #foci == 0 then Print("nothing under the cursor (the game world).") end
         for _, fr in ipairs(foci) do Print("under cursor: " .. tostring(ns.FrameLabel(fr))) end
+    elseif cmd == "blockers" then
+        local fix = arg == "fix"
+        if fix and InCombatLockdown() then Print("can't change frames in combat; try again after.") return end
+        local total, fixed, groups, order = ns.ScanBlockers(fix)
+        if total == 0 then Print("no invisible click-catching frames found.") return end
+        Print(total .. " invisible frame(s) catching clicks" .. (fix and (" - mouse turned off on " .. fixed .. ".") or ":"))
+        for i, label in ipairs(order) do
+            if i > 8 then print("   ...and " .. (#order - 8) .. " more kinds") break end
+            print("   " .. groups[label] .. "x  " .. label)
+        end
+        if not fix then Print("type /sao blockers fix to make them click-through until /reload.") end
     elseif cmd == "clicks" then
         local log = ns.clickLog or {}
         if #log == 0 then Print("no right-clicks recorded yet this session.") end
@@ -3948,6 +4042,47 @@ do
         end
         return "unnamed frame" .. (type(pn) == "string" and pn ~= "" and (" inside " .. pn) or "")
     end
+    -- Invisible click-catchers: frames that are shown and take clicks but can't be seen
+    -- (effective alpha ~0). /sao blockers lists them; /sao blockers fix turns their mouse off.
+    function ns.ScanBlockers(fix)
+        local groups, order, total, fixed = {}, {}, 0, 0
+        local fr = EnumerateFrames and EnumerateFrames()
+        local guard = 0
+        while fr and guard < 200000 do
+            guard = guard + 1
+            local ok, hit = pcall(function()
+                if fr == WorldFrame or fr == UIParent or fr:IsForbidden() or not fr:IsVisible() then return false end
+                local click
+                if fr.IsMouseClickEnabled then click = fr:IsMouseClickEnabled() else click = fr:IsMouseEnabled() end
+                if IsSecret(click) or not click then return false end
+                local a = fr:GetEffectiveAlpha()
+                if IsSecret(a) or a > 0.03 then return false end
+                local w, h = fr:GetSize()
+                if IsSecret(w) or IsSecret(h) or w < 4 or h < 4 then return false end
+                return true
+            end)
+            if ok and hit then
+                total = total + 1
+                local label = ns.FrameLabel(fr)
+                local okP, parent = pcall(fr.GetParent, fr)
+                if okP and parent and parent ~= UIParent then label = label .. "  (in " .. ns.FrameLabel(parent) .. ")" end
+                if not groups[label] then groups[label] = 0; order[#order + 1] = label end
+                groups[label] = groups[label] + 1
+                if fix and not InCombatLockdown() then
+                    local okProt, prot = pcall(fr.IsProtected, fr)
+                    if okProt and not prot then
+                        if fr.SetMouseClickEnabled then pcall(fr.SetMouseClickEnabled, fr, false)
+                        else pcall(fr.EnableMouse, fr, false) end
+                        fixed = fixed + 1
+                    end
+                end
+            end
+            local okN, nxt = pcall(EnumerateFrames, fr)
+            fr = okN and nxt or nil
+        end
+        table.sort(order, function(x, y) return groups[x] > groups[y] end)
+        return total, fixed, groups, order
+    end
     local log = {}
     ns.clickLog = log
     local lf = CreateFrame("Frame")
@@ -3998,6 +4133,11 @@ local function Init()
         db.tankMode = nil
     end
     db.gridSize = math.max(8, math.min(128, tonumber(db.gridSize) or DEFAULTS.gridSize))
+    -- 32 was the old default; with edge/center snapping a finer grid places frames better.
+    if not db.gridSize16 then
+        if db.gridSize == 32 then db.gridSize = 16 end
+        db.gridSize16 = true
+    end
 
     -- SAO font: use it only if the file exists and actually renders text.
     ns.fontPath = nil
@@ -4122,6 +4262,14 @@ local function Init()
         if not ok then LogError("frame tick: " .. tostring(err)) end
     end)
     function ns.QuarterTick()
+        if ns.plateHolders then
+            for h, owner in pairs(ns.plateHolders) do
+                if h:IsShown() and (not owner.unit or not owner:IsVisible()) then
+                    pcall(SetContainerUnit, h, nil)
+                    h:Hide()
+                end
+            end
+        end
         for i = 1, 4 do UpdateRange(frames["party" .. i]) end
         for _, b in ipairs(raidButtons) do
             if b:IsVisible() then UpdateRange(b); UpdateThreat(b) end

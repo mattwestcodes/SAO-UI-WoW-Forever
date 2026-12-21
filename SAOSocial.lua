@@ -593,6 +593,7 @@ local function CreateButton()
         if locked then return end
         CloseMenu()
         self:StartMoving()
+        if ns.SnapPreview then pcall(ns.SnapPreview, self) end
         self.moving = true
     end)
     b:SetScript("OnDragStop", FinishDrag)

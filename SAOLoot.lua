@@ -863,6 +863,7 @@ end
 local function MoverDragStart()
     if not unlocked then return end
     holder:StartMoving()
+    if ns.SnapPreview then pcall(ns.SnapPreview, holder) end
     holder.moving = true
 end
 

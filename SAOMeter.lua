@@ -635,6 +635,7 @@ do
         local db = GetDB()
         if db and db.locked then return end
         meter:StartMoving()
+        if ns.SnapPreview then pcall(ns.SnapPreview, meter) end
         meter.moving = true
     end
 
@@ -953,12 +954,10 @@ local function MouseOff(fr)
                 click = ReadBool(fr, "IsMouseEnabled")
                 motion = click
             end
-            -- Unreadable state: leave the frame alone rather than record a guess we'd
-            -- later "restore" as mouse-off for good.
-            if click ~= nil and motion ~= nil then
-                mouseOrig[fr] = { click, motion, ReadBool(fr, "IsMouseWheelEnabled") == true }
-                known = true
-            end
+            -- Unreadable state: assume it took the mouse (Blizzard's rows do) and still turn
+            -- it off; leaving it would make an invisible click-catcher under the fade.
+            mouseOrig[fr] = { click ~= false, motion ~= false, ReadBool(fr, "IsMouseWheelEnabled") == true }
+            known = true
         end
         if known then
             if fr.EnableMouse then pcall(fr.EnableMouse, fr, false) end
