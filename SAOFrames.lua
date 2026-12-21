@@ -3164,6 +3164,7 @@ local function BuildGrid()
 end
 
 UpdateGrid = function()
+    if ns.UpdateSnapButton then pcall(ns.UpdateSnapButton) end
     if not db.locked and db.grid then
         BuildGrid()
         grid:Show()
@@ -3172,80 +3173,208 @@ UpdateGrid = function()
     end
 end
 
--- Where a frame would snap to: whichever of its edges or its center is closest to a grid
--- line (or the screen edge) wins, per axis. Returns its new left/top in UIParent units,
--- plus its size, or nil if the frame has no position yet.
-local function SnapTarget(frame)
-    local left, top, right, bottom = frame:GetLeft(), frame:GetTop(), frame:GetRight(), frame:GetBottom()
-    if not (left and top and right and bottom) then return end
-    local ratio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale() -- frame units -> UIParent units
-    left, top, right, bottom = left * ratio, top * ratio, right * ratio, bottom * ratio
-    local w, h = right - left, top - bottom
+-- A frame's rectangle in UIParent units (left, right, bottom, top, frame->UIParent ratio).
+local function Rect(fr)
+    local ok, l, b, w, h = pcall(fr.GetRect, fr)
+    if not ok or not l or IsSecret(l) or IsSecret(w) then return end
+    local ratio = fr:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    return l * ratio, (l + w) * ratio, b * ratio, (b + h) * ratio, ratio
+end
+
+-- Is `c` inside the dragged frame, or anchored (directly or through a chain) to it?
+-- Those move with it, so they can't be alignment targets.
+local function TiedTo(c, mover)
+    local function Inside(fr)
+        local n = 0
+        while fr and n < 12 do
+            if fr == mover then return true end
+            local okP, parent = pcall(fr.GetParent, fr)
+            fr = okP and parent or nil
+            n = n + 1
+        end
+        return false
+    end
+    if Inside(c) then return true end
+    local fr = c
+    for _ = 1, 8 do
+        local okA, _, rel = pcall(fr.GetPoint, fr, 1)
+        if not okA or not rel or rel == UIParent then return false end
+        if Inside(rel) then return true end
+        fr = rel
+    end
+    return false
+end
+
+-- Edges and centers of the other visible SAO frames, as lines to line up with.
+local function AlignLines(mover)
+    local xs, ys, seen = {}, {}, {}
+    local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+    xs[1], ys[1] = W / 2, H / 2 -- screen center
+    local function add(fr)
+        if not fr or seen[fr] or fr == mover then return end
+        seen[fr] = true
+        local okV, vis = pcall(fr.IsVisible, fr)
+        if not (okV and vis) or TiedTo(fr, mover) then return end
+        local l, r, b, t = Rect(fr)
+        if not l then return end
+        xs[#xs + 1], xs[#xs + 2], xs[#xs + 3] = l, (l + r) / 2, r
+        ys[#ys + 1], ys[#ys + 2], ys[#ys + 3] = b, (b + t) / 2, t
+    end
+    for _, fr in pairs(frames) do add(fr) end
+    add(partyContainer); add(raidAnchor)
+    for _, name in ipairs({ "SAOFramesMeter", "SAOFrames_SocialButton", "SAOFrames_LootAnchor" }) do add(_G[name]) end
+    return xs, ys
+end
+
+-- Where a frame lands. Per axis, first: one of its edges or its center lining up with
+-- another frame's edge/center or the screen center (shown as a red guide; with snapping
+-- on it pulls in from up to 10 px away). Otherwise, with snapping on: the nearest grid
+-- line (edges or center) or screen edge. Returns left, top, width, height (UIParent units),
+-- ratio, and the guide lines (x, y) or nil.
+local function SnapTarget(frame, xs, ys)
+    local l, r, b, t, ratio = Rect(frame)
+    if not l then return end
+    local snapOn = db.snap
+    local reach = snapOn and 10 or 1.5
     local size = db.gridSize
     local W, H = UIParent:GetWidth(), UIParent:GetHeight()
-    local function Axis(lo, hi, c, edgeLo, edgeHi)
-        local best, bestD
-        -- candidates: low edge, middle, high edge (offset from the low edge)
-        for _, off in ipairs({ 0, (hi - lo) / 2, hi - lo }) do
+    local function Axis(lo, hi, lines, c, edgeHi)
+        local offs = { 0, (hi - lo) / 2, hi - lo }
+        local best, bestD, guide
+        for _, line in ipairs(lines) do
+            for _, off in ipairs(offs) do
+                local d = math.abs(lo + off - line)
+                if d <= reach and (not bestD or d < bestD) then best, bestD, guide = line - off, d, line end
+            end
+        end
+        if best then return best, guide end
+        if not snapOn then return lo end
+        for _, off in ipairs(offs) do
             local v = lo + off
             local g = c + math.floor((v - c) / size + 0.5) * size
             local d = math.abs(g - v)
             if not bestD or d < bestD then best, bestD = g - off, d end
         end
-        -- screen edges pull the matching frame edge
-        if math.abs(lo - edgeLo) < bestD then best, bestD = edgeLo, math.abs(lo - edgeLo) end
+        if math.abs(lo) < bestD then best, bestD = 0, math.abs(lo) end
         if math.abs(hi - edgeHi) < bestD then best = edgeHi - (hi - lo) end
         return best
     end
-    local x = Axis(left, right, W / 2, 0, W)
-    local yb = Axis(bottom, top, H / 2, 0, H) -- bottom edge result
-    return x, yb + h, w, h, ratio
+    local x, gx = Axis(l, r, xs, W / 2, W)
+    local yb, gy = Axis(b, t, ys, H / 2, H)
+    return x, yb + (t - b), r - l, t - b, ratio, gx, gy
 end
 
--- Live preview while dragging: an outline shows where the frame will land. Hold Shift
--- to place freely (no snap).
-local ghost
-function ns.SnapPreview(frame)
-    if not db.snap then return end
-    if not ghost then
-        ghost = CreateFrame("Frame", "SAOFrames_SnapGhost", UIParent)
-        ghost:SetFrameStrata("TOOLTIP")
-        ghost:EnableMouse(false)
-        local fill = ghost:CreateTexture(nil, "BACKGROUND")
-        fill:SetAllPoints()
-        fill:SetColorTexture(0.55, 0.85, 1, 0.12)
-        for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 },
-                                { "TOPLEFT", "BOTTOMLEFT", 1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1 } }) do
-            local t = ghost:CreateTexture(nil, "BORDER")
-            t:SetColorTexture(0.55, 0.85, 1, 0.9)
-            t:SetPoint(side[1]); t:SetPoint(side[2])
-            if side[3] then t:SetWidth(1) else t:SetHeight(1) end
-        end
-        ghost:SetScript("OnUpdate", function(self)
-            local fr = self.target
-            if not fr or not fr:IsVisible() or not IsMouseButtonDown() then self:Hide() return end
-            if IsShiftKeyDown() then self:SetAlpha(0) return end
-            local x, y, w, h = SnapTarget(fr)
-            if not x then self:SetAlpha(0) return end
-            self:SetAlpha(1)
-            self:ClearAllPoints()
-            self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
-            self:SetSize(w, h)
-        end)
+-- While dragging: red guides when lined up (like Blizzard's Edit Mode) and, with snapping
+-- on, an outline of where the frame will land.
+local guide
+local function Guide()
+    if guide then return guide end
+    guide = CreateFrame("Frame", "SAOFrames_SnapGhost", UIParent)
+    guide:SetAllPoints(UIParent)
+    guide:SetFrameStrata("TOOLTIP")
+    guide:EnableMouse(false)
+    local box = CreateFrame("Frame", nil, guide)
+    box:EnableMouse(false)
+    local fill = box:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetColorTexture(0.55, 0.85, 1, 0.12)
+    for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
+                            { "TOPLEFT", "BOTTOMLEFT", true }, { "TOPRIGHT", "BOTTOMRIGHT", true } }) do
+        local tx = box:CreateTexture(nil, "BORDER")
+        tx:SetColorTexture(0.55, 0.85, 1, 0.9)
+        tx:SetPoint(side[1]); tx:SetPoint(side[2])
+        if side[3] then tx:SetWidth(1) else tx:SetHeight(1) end
     end
-    ghost.target = frame
-    ghost:SetAlpha(0)
-    ghost:Show()
+    guide.box = box
+    guide.vx = guide:CreateTexture(nil, "OVERLAY")
+    guide.vx:SetColorTexture(1, 0.2, 0.2, 0.9)
+    guide.vx:SetWidth(1)
+    guide.hy = guide:CreateTexture(nil, "OVERLAY")
+    guide.hy:SetColorTexture(1, 0.2, 0.2, 0.9)
+    guide.hy:SetHeight(1)
+    guide:SetScript("OnUpdate", function(self)
+        local fr = self.target
+        if not fr or not fr:IsVisible() or not IsMouseButtonDown() then self:Hide() return end
+        local x, y, w, h, _, gx, gy = SnapTarget(fr, self.xs, self.ys)
+        if not x then self.box:Hide(); self.vx:Hide(); self.hy:Hide() return end
+        if db.snap then
+            self.box:ClearAllPoints()
+            self.box:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+            self.box:SetSize(w, h)
+            self.box:Show()
+        else
+            self.box:Hide()
+        end
+        if gx then
+            self.vx:ClearAllPoints()
+            self.vx:SetPoint("TOP", UIParent, "BOTTOMLEFT", gx, UIParent:GetHeight())
+            self.vx:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", gx, 0)
+            self.vx:Show()
+        else self.vx:Hide() end
+        if gy then
+            self.hy:ClearAllPoints()
+            self.hy:SetPoint("LEFT", UIParent, "BOTTOMLEFT", 0, gy)
+            self.hy:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", UIParent:GetWidth(), gy)
+            self.hy:Show()
+        else self.hy:Hide() end
+    end)
+    return guide
 end
 
--- Move a dropped frame to its snap target (Shift held: leave it where it was dropped).
+function ns.SnapPreview(frame)
+    local g = Guide()
+    g.target = frame
+    g.xs, g.ys = AlignLines(frame)
+    g.box:Hide(); g.vx:Hide(); g.hy:Hide()
+    g:Show()
+end
+
+-- Move a dropped frame to where the preview showed (callers only call this with snap on).
 SnapToGrid = function(frame)
-    if ghost then ghost:Hide(); ghost.target = nil end
-    if IsShiftKeyDown() then return end
-    local x, y, _, _, ratio = SnapTarget(frame)
+    local xs, ys
+    if guide then
+        xs, ys = guide.xs, guide.ys
+        guide:Hide(); guide.target = nil
+    end
+    if not db.snap then return end
+    if not xs then xs, ys = AlignLines(frame) end
+    local x, y, _, _, ratio = SnapTarget(frame, xs, ys)
     if not x then return end
     frame:ClearAllPoints()
     frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / ratio, y / ratio)
+end
+
+-- On-screen "SNAP: ON / OFF" button while frames are unlocked.
+local snapBtn
+function ns.UpdateSnapButton()
+    if not snapBtn then
+        if db.locked then return end
+        snapBtn = CreateFrame("Button", "SAOFrames_SnapToggle", UIParent)
+        snapBtn:SetSize(128, 26)
+        snapBtn:SetPoint("TOP", UIParent, "TOP", 0, -64)
+        snapBtn:SetFrameStrata("DIALOG")
+        local bg = snapBtn:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.06, 0.07, 0.09, 0.85)
+        snapBtn.edge = snapBtn:CreateTexture(nil, "BORDER")
+        snapBtn.edge:SetPoint("TOPLEFT", -1, 1); snapBtn.edge:SetPoint("BOTTOMRIGHT", 1, -1)
+        snapBtn.edge:SetColorTexture(0.85, 0.9, 1, 0.6)
+        bg:SetDrawLayer("BACKGROUND", 1)
+        snapBtn.edge:SetDrawLayer("BACKGROUND", 0)
+        snapBtn.text = snapBtn:CreateFontString(nil, "OVERLAY")
+        SetFont(snapBtn.text, 12, true)
+        snapBtn.text:SetPoint("CENTER")
+        snapBtn:RegisterForClicks("LeftButtonUp")
+        snapBtn:SetScript("OnClick", function()
+            db.snap = not db.snap
+            ns.UpdateSnapButton()
+        end)
+        snapBtn:SetScript("OnEnter", function(self) self.edge:SetColorTexture(1, 1, 1, 0.95) end)
+        snapBtn:SetScript("OnLeave", function(self) self.edge:SetColorTexture(0.85, 0.9, 1, 0.6) end)
+    end
+    snapBtn.text:SetText(db.snap and "SNAP:  ON" or "SNAP:  OFF")
+    if db.snap then snapBtn.text:SetTextColor(0.55, 0.9, 1) else snapBtn.text:SetTextColor(0.75, 0.75, 0.78) end
+    snapBtn:SetShown(not db.locked)
 end
 
 end -- grid block
@@ -3830,6 +3959,7 @@ local function HandleCommand(msg)
         Print("grid " .. (db.grid and "on" or "off") .. " (shows while unlocked).")
     elseif cmd == "snap" then
         db.snap = not db.snap
+        if ns.UpdateSnapButton then pcall(ns.UpdateSnapButton) end
         Print("snap to grid " .. (db.snap and "on." or "off."))
     elseif cmd == "gridsize" then
         if n and n >= 8 and n <= 128 then
