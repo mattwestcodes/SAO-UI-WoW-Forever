@@ -1257,13 +1257,14 @@ local function UpdatePower(f)
 
     local show = true
     if f.plateManaBar then
-        -- Nameplates: only enemies that use mana. If the game hides the power type
-        -- (secret, in combat), keep whatever was decided before.
+        -- Nameplates: enemies that actually have a power pool (mana, rage, energy, ...);
+        -- the max-power check below hides mobs without one. If the game hides the power
+        -- type (secret, in combat), keep whatever was decided before.
         local token = select(2, UnitPowerType(u))
         if IsSecret(token) then
             show = p:IsShown()
         else
-            show = db.plateMana ~= false and token == "MANA" and CanAttack(u)
+            show = db.plateMana ~= false and token ~= nil and CanAttack(u)
         end
     elseif f.compact and not db.raidPowerAll and not f.preview then
         -- Healers only; with no roles assigned (common outside LFG), anyone using mana.
@@ -2579,8 +2580,8 @@ local function CreatePlate(plate)
 
     AddCastBar(f, 16, -15, PLATE_BAR_W - 22, 10)
 
-    -- Slim mana bar tucked under the thick left part of the health bar (the art steps
-    -- down to a thin tail at ~72% of its width). Enemies with mana only; see UpdatePower.
+    -- Slim power bar tucked under the thick left part of the health bar (the art steps
+    -- down to a thin tail at ~72% of its width). Enemies with a power pool; see UpdatePower.
     do
         local pw = CreateFrame("StatusBar", nil, f)
         pw:SetPoint("TOPLEFT", f.bar, "TOPLEFT", 4, -14)
@@ -3602,7 +3603,7 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
-    print("  /sao platemana   - slim mana bar under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
+    print("  /sao platemana   - slim power bar (mana/rage/energy) under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
     print("  /sao targetred   - the target frame's bar is always red on enemies (now " .. (db.targetRed and "on" or "off") .. ")")
     print("  /sao threat  - toggle threat glow (now " .. (db.threat and "on" or "off") .. ")")
     print("  /sao tank    - threat role: auto / tank / dps (now " .. db.threatRole .. ")")
@@ -3841,7 +3842,7 @@ local function BuildOptions()
     Place(OptCheck(f, "Elite / rare / boss borders", function() return db.eliteBorders end, function() Run("elite") end))
     Place(OptCheck(f, "Color enemy health bars by threat", function() return db.threatBars end, function() Run("threatbars") end))
     Place(OptCheck(f, "Target frame bar always red on enemies", function() return db.targetRed end, function() Run("targetred") end))
-    Place(OptCheck(f, "Mana bars under enemy nameplates", function() return db.plateMana ~= false end, function() Run("platemana") end))
+    Place(OptCheck(f, "Power bars under enemy nameplates", function() return db.plateMana ~= false end, function() Run("platemana") end))
     Place(OptCheck(f, "Dark background behind frames", function() return db.background end, function() Run("bg") end))
     Place(OptCheck(f, "Smooth bar animation", function() return db.smooth end, function() Run("smooth") end))
     Place(OptCheck(f, "Hide Blizzard unit and raid frames (reloads UI)", function() return db.hideBlizzard end,
@@ -4113,7 +4114,7 @@ local function HandleCommand(msg)
     elseif cmd == "platemana" then
         db.plateMana = db.plateMana == false
         for _, pl in pairs(plateByUnit) do if pl.ready then pcall(UpdatePower, pl) end end
-        Print("mana bars on enemy nameplates " .. (db.plateMana and "on." or "off."))
+        Print("power bars (mana, rage, energy...) on enemy nameplates " .. (db.plateMana and "on." or "off."))
     elseif cmd == "targetred" then
         db.targetRed = not db.targetRed
         for _, fr in pairs(frames) do fr.threatColored = false end
