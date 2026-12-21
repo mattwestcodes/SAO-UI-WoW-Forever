@@ -3603,7 +3603,7 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
-    print("  /sao hplag       - measure how often the game sends your target's health (20 s)")
+    print("  /sao hplag       - measure the delay from a hit to the target's new health (20 s)")
     print("  /sao platemana   - slim power bar (mana/rage/energy) under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
     print("  /sao targetred   - the target frame's bar is always red on enemies (now " .. (db.targetRed and "on" or "off") .. ")")
     print("  /sao threat  - toggle threat glow (now " .. (db.threat and "on" or "off") .. ")")
@@ -4113,32 +4113,45 @@ local function HandleCommand(msg)
             print("   " .. line)
         end
     elseif cmd == "hplag" then
-        -- Measure how often the game sends the target's health (UNIT_HEALTH), to tell
-        -- addon lag from server update cadence. Runs 20 s; fight something meanwhile.
+        -- Measure the delay between a hit landing on the target (UNIT_COMBAT, which is
+        -- what drives the damage numbers) and the game sending its new health
+        -- (UNIT_HEALTH). Runs 20 s; fight something meanwhile.
         if not ns.hpLagFrame then
             local lf = CreateFrame("Frame")
-            lf:SetScript("OnEvent", function(self)
+            lf:SetScript("OnEvent", function(self, event)
                 local t = GetTime()
-                if self.last then self.gaps[#self.gaps + 1] = t - self.last end
-                self.last = t
+                if event == "UNIT_COMBAT" then
+                    self.hits = self.hits + 1
+                    if not self.pending then self.pending = t end
+                elseif event == "UNIT_HEALTH" then
+                    self.updates = self.updates + 1
+                    if self.pending then
+                        self.delays[#self.delays + 1] = t - self.pending
+                        self.pending = nil
+                    end
+                end
             end)
             ns.hpLagFrame = lf
         end
         local lf = ns.hpLagFrame
-        lf.gaps, lf.last = {}, nil
+        lf.delays, lf.pending, lf.hits, lf.updates = {}, nil, 0, 0
         lf:UnregisterAllEvents()
         lf:RegisterUnitEvent("UNIT_HEALTH", "target")
-        Print("measuring the target's health updates for 20 s - keep hitting it (or let it hit you).")
+        pcall(lf.RegisterUnitEvent, lf, "UNIT_COMBAT", "target")
+        Print("measuring hit -> health delay on your target for 20 s - keep attacking it.")
         C_Timer.After(20, function()
             lf:UnregisterAllEvents()
-            local g = lf.gaps
-            if #g < 3 then Print("too few health updates to measure (" .. #g .. "). Try again while fighting.") return end
-            table.sort(g)
+            local d = lf.delays
+            if lf.hits == 0 then
+                Print(("no hit events seen (%d health updates). The game may not report hits to addons here."):format(lf.updates))
+                return
+            end
+            if #d == 0 then Print("hits seen but no health update followed. Try again.") return end
+            table.sort(d)
             local sum = 0
-            for _, v in ipairs(g) do sum = sum + v end
-            Print(("%d health updates: typical gap %.2f s, shortest %.2f s, average %.2f s."):format(
-                #g + 1, g[math.floor(#g / 2) + 1], g[1], sum / #g))
-            Print("If the typical gap is ~0.3 s or more, the game itself only sends health that often.")
+            for _, v in ipairs(d) do sum = sum + v end
+            Print(("%d hits, %d health updates. Delay from hit to new health: typical %.2f s, fastest %.2f s, slowest %.2f s."):format(
+                lf.hits, lf.updates, d[math.floor(#d / 2) + 1], d[1], d[#d]))
         end)
     elseif cmd == "platemana" then
         db.plateMana = db.plateMana == false
