@@ -4113,45 +4113,48 @@ local function HandleCommand(msg)
             print("   " .. line)
         end
     elseif cmd == "hplag" then
-        -- Measure the delay between a hit landing on the target (UNIT_COMBAT, which is
-        -- what drives the damage numbers) and the game sending its new health
-        -- (UNIT_HEALTH). Runs 20 s; fight something meanwhile.
+        -- Measure how close the target's health update (UNIT_HEALTH) arrives to each hit
+        -- that does damage (UNIT_COMBAT "WOUND", which also drives the damage numbers).
+        -- Each hit is paired with the nearest health update before or after it.
         if not ns.hpLagFrame then
             local lf = CreateFrame("Frame")
-            lf:SetScript("OnEvent", function(self, event)
+            lf:SetScript("OnEvent", function(self, event, _, action)
                 local t = GetTime()
                 if event == "UNIT_COMBAT" then
-                    self.hits = self.hits + 1
-                    if not self.pending then self.pending = t end
-                elseif event == "UNIT_HEALTH" then
-                    self.updates = self.updates + 1
-                    if self.pending then
-                        self.delays[#self.delays + 1] = t - self.pending
-                        self.pending = nil
-                    end
+                    -- count only damaging hits; if the action is hidden, count it
+                    if IsSecret(action) or action == "WOUND" then self.hits[#self.hits + 1] = t end
+                else
+                    self.health[#self.health + 1] = t
                 end
             end)
             ns.hpLagFrame = lf
         end
         local lf = ns.hpLagFrame
-        lf.delays, lf.pending, lf.hits, lf.updates = {}, nil, 0, 0
+        lf.hits, lf.health = {}, {}
         lf:UnregisterAllEvents()
         lf:RegisterUnitEvent("UNIT_HEALTH", "target")
         pcall(lf.RegisterUnitEvent, lf, "UNIT_COMBAT", "target")
-        Print("measuring hit -> health delay on your target for 20 s - keep attacking it.")
+        Print("measuring hit vs health timing on your target for 20 s - keep attacking it.")
         C_Timer.After(20, function()
             lf:UnregisterAllEvents()
-            local d = lf.delays
-            if lf.hits == 0 then
-                Print(("no hit events seen (%d health updates). The game may not report hits to addons here."):format(lf.updates))
+            if #lf.hits == 0 then
+                Print(("no damaging hits seen (%d health updates). The game may not report hits to addons here."):format(#lf.health))
                 return
             end
-            if #d == 0 then Print("hits seen but no health update followed. Try again.") return end
-            table.sort(d)
-            local sum = 0
-            for _, v in ipairs(d) do sum = sum + v end
-            Print(("%d hits, %d health updates. Delay from hit to new health: typical %.2f s, fastest %.2f s, slowest %.2f s."):format(
-                lf.hits, lf.updates, d[math.floor(#d / 2) + 1], d[1], d[#d]))
+            if #lf.health == 0 then Print("hits seen but no health updates. Try again.") return end
+            local offs, within = {}, 0
+            for _, h in ipairs(lf.hits) do
+                local best
+                for _, u in ipairs(lf.health) do
+                    if not best or math.abs(u - h) < math.abs(best) then best = u - h end
+                end
+                offs[#offs + 1] = best
+                if math.abs(best) <= 0.1 then within = within + 1 end
+            end
+            table.sort(offs)
+            local mid = offs[math.floor(#offs / 2) + 1]
+            Print(("%d damaging hits, %d health updates. Health arrived %s the hit: typical %.2f s; %d of %d within 0.1 s."):format(
+                #lf.hits, #lf.health, mid >= 0 and "after" or "before", math.abs(mid), within, #offs))
         end)
     elseif cmd == "platemana" then
         db.plateMana = db.plateMana == false
