@@ -3503,7 +3503,7 @@ local function AlignLines(mover)
     end
     for _, fr in pairs(frames) do add(fr) end
     add(partyContainer); add(raidAnchor)
-    for _, name in ipairs({ "SAOFramesMeter", "SAOFrames_SocialButton", "SAOFrames_LootAnchor", "SAOFrames_PlayerCast" }) do add(_G[name]) end
+    for _, name in ipairs({ "SAOFramesMeter", "SAOFrames_SocialButton", "SAOFrames_LootAnchor", "SAOFrames_PlayerCast", "SAOFrames_FlightTimer" }) do add(_G[name]) end
     return xs, ys
 end
 
@@ -3754,6 +3754,7 @@ local function ApplyLock()
     UpdateGrid()
     if ns.MeterSetLocked then pcall(ns.MeterSetLocked, db.locked) end
     if ns.PlayerCastSetLocked then pcall(ns.PlayerCastSetLocked, db.locked) end
+    if ns.FlightSetLocked then pcall(ns.FlightSetLocked, db.locked) end
     if ns.SocialSetLocked then pcall(ns.SocialSetLocked, db.locked) end
     if ns.LootSetLocked then pcall(ns.LootSetLocked, db.locked) end
     UpdateAll()
@@ -3848,6 +3849,7 @@ local function Help()
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
     print("  /sao changelog   - what's new in this version")
+    print("  /sao flight      - timer bar while on a flight path (now " .. (db.flightTimer ~= false and "on" or "off") .. ")")
     print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
     print("  /sao rarenotice  - \"Rare enemy detected\" notice when a rare appears (now " .. (db.rareNotice ~= false and "on" or "off") .. ")")
     print("  /sao raresound   - chime with the rare notice (now " .. (db.rareSound ~= false and "on" or "off") .. ")")
@@ -3981,7 +3983,7 @@ local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
 local function BuildOptions()
     local f = CreateFrame("Frame", "SAOFramesOptions", UIParent)
-    f:SetSize(620, 920)
+    f:SetSize(620, 944)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -4101,6 +4103,7 @@ local function BuildOptions()
     Place(OptCheck(f, "Power bars under enemy nameplates", function() return db.plateMana ~= false end, function() Run("platemana") end))
     Place(OptCheck(f, "Rare enemy system notice", function() return db.rareNotice ~= false end, function() Run("rarenotice") end))
     Place(OptCheck(f, "Minimap button", function() return db.minimapButton ~= false end, function() Run("minimap") end))
+    Place(OptCheck(f, "Flight path timer", function() return db.flightTimer ~= false end, function() Run("flight") end))
     Place(OptCheck(f, "Dark background behind frames", function() return db.background end, function() Run("bg") end))
     Place(OptCheck(f, "Smooth bar animation", function() return db.smooth end, function() Run("smooth") end))
     Place(OptCheck(f, "Hide Blizzard unit and raid frames (reloads UI)", function() return db.hideBlizzard end,
@@ -4132,7 +4135,7 @@ ToggleOptions = function(forceShow)
     if not db then return end
     if not optionsFrame then BuildOptions() end
     if forceShow or not optionsFrame:IsShown() then
-        -- shrink to fit short screens (920 tall vs a 768-tall UIParent without UI scale)
+        -- shrink to fit short screens (944 tall vs a 768-tall UIParent without UI scale)
         optionsFrame:SetScale(math.min(1, (UIParent:GetHeight() - 16) / optionsFrame:GetHeight()))
         optionsFrame:Show()
     else
@@ -4416,6 +4419,9 @@ local function HandleCommand(msg)
             Print(("%d damaging hits, %d health updates. Health arrived %s the hit: typical %.2f s; %d of %d within 0.1 s."):format(
                 #lf.hits, #lf.health, mid >= 0 and "after" or "before", math.abs(mid), within, #offs))
         end)
+    elseif cmd == "flight" then
+        local on = ns.FlightToggle and ns.FlightToggle()
+        Print("flight timer " .. (on and "on." or "off."))
     elseif cmd == "minimap" then
         db.minimapButton = db.minimapButton == false
         if ns.UpdateMinimapButton then pcall(ns.UpdateMinimapButton) end
@@ -4516,7 +4522,7 @@ local function HandleCommand(msg)
     elseif cmd == "reset" then
         db.pos = {}; db.scale = DEFAULTS.scale; db.raidScale = DEFAULTS.raidScale
         Layout()
-        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition" }) do
+        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition", "FlightResetPosition" }) do
             if ns[fn] then pcall(ns[fn]) end
         end
         Print("positions reset.")

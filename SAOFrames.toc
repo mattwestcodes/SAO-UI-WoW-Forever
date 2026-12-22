@@ -20,3 +20,4 @@ SAOMerchant.lua
 SAOQuest.lua
 SAOChangelog.lua
 SAOMinimap.lua
+SAOFlight.lua
