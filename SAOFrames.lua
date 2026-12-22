@@ -1303,7 +1303,19 @@ local function UpdatePower(f)
     if not (db.smooth and pcall(p.SetValue, p, cur, INTERP)) then p:SetValue(cur) end
     if p.text then
         p.text:SetTextColor(c[1] * 0.4 + 0.6, c[2] * 0.4 + 0.6, c[3] * 0.4 + 0.6)
-        if not pcall(p.text.SetFormattedText, p.text, "%s", Abbrev(cur)) then p.text:SetText("") end
+        local shown = false
+        if token == "MANA" then
+            -- mana as a percentage with two decimals (rage, energy, ... keep the number)
+            if not IsSecret(cur) and not IsSecret(max) and type(max) == "number" and max > 0 then
+                p.text:SetFormattedText("%.2f%%", math.floor(cur / max * 10000) / 100)
+                shown = true
+            elseif UnitPowerPercent then
+                local scale = CurveConstants and CurveConstants.ScaleTo100
+                local okP, pct = pcall(UnitPowerPercent, u, Enum and Enum.PowerType and Enum.PowerType.Mana or 0, true, scale)
+                if okP and scale then shown = pcall(p.text.SetFormattedText, p.text, "%.2f%%", pct) end
+            end
+        end
+        if not shown and not pcall(p.text.SetFormattedText, p.text, "%s", Abbrev(cur)) then p.text:SetText("") end
     end
 end
 
@@ -1312,11 +1324,12 @@ end
 -- only reads 19% once the unit is really under 20%.
 local function SetPercentText(fs, p)
     if not IsSecret(p) then
-        fs:SetFormattedText("%d%%", math.floor(p))
+        -- two decimals, rounded down (so it only reads 100.00% at truly full health)
+        fs:SetFormattedText("%.2f%%", math.floor(p * 100) / 100)
         return true
     end
-    -- Secret value: let the client format it; "%d" truncates like floor for positives.
-    return pcall(fs.SetFormattedText, fs, "%d%%", p) or pcall(fs.SetFormattedText, fs, "%.0f%%", p)
+    -- Secret value: let the client format it.
+    return pcall(fs.SetFormattedText, fs, "%.2f%%", p) or pcall(fs.SetFormattedText, fs, "%d%%", p)
 end
 
 -- Incoming heals (all healers), clamped by the game to the unit's missing health.
@@ -3799,7 +3812,7 @@ local function Help()
     print("  /sao raidscale <0.4-2>  - raid frame size (now " .. db.raidScale .. ")")
     print("  /sao friendly     - friendly player health bars (now " .. (db.friendlyPlates and "on" or "off") .. ")")
     print("  /sao friendlynpcs - friendly NPC health bars (now " .. (db.friendlyNPCs and "on" or "off") .. ")")
-    print("  /sao font    - SAO-style font from Fonts\\SAOUI.ttf (now " .. (ns.fontPath and "in use" or db.saoFont and "on, file not found" or "off") .. ", reloads)")
+    print("  /sao font on|off - SAO-style font from Fonts\\SAOUI.ttf (now " .. (ns.fontPath and "in use" or db.saoFont and "on, file not found" or "off") .. ", reloads)")
     print("  /sao meter   - show/hide the SAO damage & heal meter (meterreset, meterdebug)")
     print("  /sao chat    - SAO-styled chat windows on/off")
     print("  /sao social  - open the SAO social menu (socialtoggle turns the button on/off)")
@@ -4416,8 +4429,11 @@ local function HandleCommand(msg)
         db.hideRaidTools = not db.hideRaidTools
         ReloadUI()
     elseif cmd == "font" then
-        db.saoFont = not db.saoFont
-        Print("SAO font " .. (db.saoFont and "on (uses Fonts\\SAOUI.ttf if present)" or "off") .. " - reloading.")
+        if arg == "on" then db.saoFont = true
+        elseif arg == "off" then db.saoFont = false
+        else db.saoFont = not db.saoFont end
+        db.fontReport = true -- say after the reload whether the font file loaded
+        Print("SAO font " .. (db.saoFont and "ON" or "OFF") .. " - reloading.")
         ReloadUI()
     elseif cmd == "meter" then
         if ns.ToggleMeter then ns.ToggleMeter() else Print("damage meter isn't loaded.") end
@@ -4633,6 +4649,13 @@ local function Init()
         ns.fontPath = Works("SAOUI.ttf")
         if ns.fontPath then ns.fontBoldPath = Works("SAOUI-Bold.ttf") end
         probe:Hide()
+    end
+    if db.fontReport then
+        db.fontReport = nil
+        local msg = not db.saoFont and "SAO font is OFF (/sao font on to use it)."
+            or ns.fontPath and ("SAO font is ON (" .. (ns.fontBoldPath and "regular + bold" or "regular") .. ").")
+            or "SAO font is ON, but Fonts\\SAOUI.ttf wasn't found or couldn't be read. New font files need a full game restart."
+        C_Timer.After(2, function() Print(msg) end)
     end
 
     -- Party frames live in a secure container that hides itself in raids.
