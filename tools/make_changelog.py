@@ -30,11 +30,11 @@ def convert(md):
                 break
             if out:
                 out.append("")
-            out.append("|c%s%s|r" % (ACCENT, m.group(1).strip()))
+            out.append("|c%s%s|r" % (ACCENT, inline(m.group(1).strip())))
             continue
         m = re.match(r"^\*\*([^*]+)\*\*\s*$", line)
         if m:
-            out.append("|c%s%s|r" % (LABEL, m.group(1).upper()))
+            out.append("|c%s%s|r" % (LABEL, m.group(1).upper().replace("|", "||")))
             continue
         m = re.match(r"^\s*[-*]\s+(.*)", line)
         if m:

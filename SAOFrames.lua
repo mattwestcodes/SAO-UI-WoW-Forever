@@ -1256,7 +1256,9 @@ local function UpdatePower(f)
     local p = f.power
     if not p then return end
     local u = f.preview and "player" or f.unit
-    if not u or not UnitExists(u) then return end
+    if not u then return end
+    local ex = UnitExists(u) -- can be hidden on plate tokens: never truth-test it directly
+    if not IsSecret(ex) and not ex then return end
 
     local show = true
     if f.plateManaBar then
@@ -1265,7 +1267,7 @@ local function UpdatePower(f)
         -- type (secret, in combat), keep whatever was decided before.
         local token = select(2, UnitPowerType(u))
         if IsSecret(token) then
-            show = p:IsShown()
+            show = db.plateMana ~= false and p:IsShown()
         else
             show = db.plateMana ~= false and token ~= nil and CanAttack(u)
         end
@@ -1763,6 +1765,7 @@ local function RareDecor(f, kind)
             if d.namePoint then
                 f.name:ClearAllPoints()
                 f.name:SetPoint(unpack(d.namePoint))
+                if d.nameW then f.name:SetWidth(d.nameW) end
             end
             d.shown = false
         end
@@ -1776,7 +1779,7 @@ local function RareDecor(f, kind)
             local t = layer:CreateTexture(nil, "OVERLAY", nil, 6)
             t:SetColorTexture(1, 1, 1, 1)
             t:SetSize(7, 7)
-            t:SetRotation(math.rad(45))
+            if t.SetRotation then t:SetRotation(math.rad(45)) end
             return t
         end
         d.left = Diamond()
@@ -1798,7 +1801,8 @@ local function RareDecor(f, kind)
         d.tag.text:SetPoint("CENTER", 0, 0)
         d.tag:SetHeight(11)
         local p1, rel, p2, x, y = f.name:GetPoint(1)
-        if p1 then d.namePoint = { p1, rel, p2, x, y } end
+        if p1 and f.isPlate then d.namePoint = { p1, rel, p2, x, y } end
+        d.nameW = f.name:GetWidth()
         f.rareDecor = d
     end
     local c = kind == "rareelite" and DIAMOND_GOLD or DIAMOND_SILVER
@@ -1808,13 +1812,17 @@ local function RareDecor(f, kind)
     d.tag.text:SetTextColor(0.1, 0.12, 0.15)
     d.tag.text:SetText(kind == "rareelite" and "RARE ELITE" or "RARE")
     d.tag:SetWidth(math.ceil(d.tag.text:GetStringWidth()) + 8)
-    -- tag goes where the name started; the name moves right to make room
+    -- Plates: the tag goes where the (left-aligned) name started; the name moves right and
+    -- gets narrower by the same amount. Target/focus (right-aligned name): tag above it.
+    d.tag:ClearAllPoints()
     if d.namePoint then
-        local p = d.namePoint
+        local p, shift = d.namePoint, d.tag:GetWidth() + 4
         f.name:ClearAllPoints()
-        f.name:SetPoint(p[1], p[2] or f, p[3], p[4] + d.tag:GetWidth() + 4, p[5])
-        d.tag:ClearAllPoints()
+        f.name:SetPoint(p[1], p[2] or f, p[3], p[4] + shift, p[5])
+        if d.nameW and d.nameW > shift + 20 then f.name:SetWidth(d.nameW - shift) end
         d.tag:SetPoint("RIGHT", f.name, "LEFT", -4, 0)
+    else
+        d.tag:SetPoint("BOTTOMRIGHT", f.name, "TOPRIGHT", 0, 2)
     end
     d.left:Show(); d.right:Show(); d.tag:Show()
     d.shown = true
@@ -1996,9 +2004,7 @@ function ns.SafeOnEvent(f, event, ...)
 end
 
 -- Threat glow, Threat Plates style.
---  Target frame: your threat on that mob. DPS/healer: yellow = close to pulling,
---    orange = you're tanking it insecurely, red = it's on you.
---    Tank: green = solidly yours, yellow = insecure, red = someone else has it.
+--  Enemy frames (target frame + nameplates): see the threat block below.
 --  Player/party/raid frames: that person's aggro (yellow/orange/red).
 local THREAT_DPS  = { [1] = { 1, 0.85, 0.1 }, [2] = { 1, 0.5, 0 }, [3] = { 1, 0.1, 0.1 } }
 
@@ -2066,22 +2072,18 @@ local function IsTank()
     return detectedRole == "TANK"
 end
 
--- Enemy threat (target frame + nameplates): arrows and edge glow share one color.
---  DPS/healer, by your threat % on the mob: green < 50, yellow 50-79, orange 80-99,
---    red = you have aggro (pulsing).
---  Tank, by your threat status: green = solidly yours, yellow = slipping,
---    orange = someone's about to take it, red = lost (orange/red pulse).
+-- Enemy threat (target frame + nameplates). One question first: is the mob on you?
+--  DPS/healer: on you = red + aggro arrows (pulsing in a group). Not on you = graded by
+--    how close you are to pulling: green < 50%, yellow 50-79%, orange 80%+ or about to pull.
+--  Tank: on you = green (yellow + pulse when slipping), about to get it back = orange,
+--    lost = red. Threat % text: 100% = on you; a tank in a group sees the lead ("x1.8").
 local ShowSpikes, UpdateThreat -- defined in the threat block below
 local PaintAggroBool
 do
 local PLATE_ALIASES = { "target", "focus", "mouseover", "boss1", "boss2", "boss3", "boss4", "boss5" }
 local T_GREEN, T_YELLOW, T_ORANGE, T_RED = { 0.2, 0.9, 0.3 }, { 1, 0.85, 0.1 }, { 1, 0.5, 0 }, { 1, 0.1, 0.1 }
-local TANK_STATUS = { [0] = T_RED, [1] = T_ORANGE, [2] = T_YELLOW, [3] = T_GREEN }
--- Non-tank, by status when the % is hidden: 0 = safe, 1 = above the tank (about to
--- pull), 2/3 = you have aggro.
-local DPS_STATUS = { [0] = T_GREEN, [1] = T_ORANGE, [2] = T_RED, [3] = T_RED }
 -- Neutral "in combat with you" color, used only when the game hides every threat answer.
-DPS_STATUS.neutral = { 0.78, 0.86, 1 }
+local DPS_STATUS = { neutral = { 0.78, 0.86, 1 } }
 
 local function DpsColor(pct)
     return pct >= 100 and T_RED or pct >= 80 and T_ORANGE or pct >= 50 and T_YELLOW or T_GREEN
@@ -2111,8 +2113,8 @@ end
 local function PaintThreat(texs, value, plainColor, curve)
     if IsSecret(value) then
         if curve ~= nil and pcall(PaintSecret, texs, value, curve) then return true end
-        -- Can't grade a secret value (addon code may not run curves on secrets): still show the arrows,
-        -- in a neutral "in combat with you" orange, so aggro is never invisible.
+        -- Can't grade a secret value (addon code may not run curves on secrets): a neutral
+        -- pale-blue "in combat with you" color instead.
         local n = DPS_STATUS.neutral
         for _, t in ipairs(texs) do t:SetVertexColor(n[1], n[2], n[3], 1) end
         return true, "threat hidden by the game, neutral color"
@@ -2231,7 +2233,8 @@ UpdateThreat = function(f)
         local st = UnitThreatSituation(u)
         -- Solo, status 1 on your own frame = a mob with no target (stunned / CC'd at the
         -- pull) whose list you top: that's aggro, not "close to pulling".
-        if not IsSecret(st) and st == 1 and not IsInGroup() and Plain(UnitIsUnit(u, "player")) then
+        if not IsSecret(st) and st == 1 and not IsInGroup() and not Plain(UnitExists("pet"))
+            and Plain(UnitIsUnit(u, "player")) then
             st = 3
         end
         g:SetShown(SetThreatTexture(g, st, THREAT_DPS, threatCurveDps))
@@ -2289,9 +2292,13 @@ UpdateThreat = function(f)
     local tgtKnown -- true / false when readable, else nil
     if okE then tgtKnown = Plain(tgtEx) end
     local onYou
-    if pT == true or (pS and pS >= 2) or (pScaled and pScaled >= 100) or pMe == true then
-        onYou = true -- (pMe also catches social pulls, which report status 0)
-    elseif tgtKnown == false and not grouped and pS ~= 0 then
+    local hasPet = Plain(UnitExists("pet")) == true
+    if pT == true or (pS and pS >= 2) or (pScaled and pScaled >= 100)
+        or (pMe == true and (pS == nil or not grouped)) then
+        -- (solo, "it targets you" also catches social pulls, which report status 0; in a
+        -- group a mob briefly targets whoever it casts at, so the status decides there)
+        onYou = true
+    elseif tgtKnown == false and not grouped and not hasPet and pS ~= 0 then
         -- Solo and it has no target (stunned / CC'd at the pull): the game says "not
         -- tanking", status 1, scaled ~77-91, but you're the one on its list.
         onYou = true
@@ -2354,7 +2361,11 @@ UpdateThreat = function(f)
     f.threatColored = tint and true or false
     f.threatWhy = "shown (" .. why .. ")" .. (f.threatAlias and (" via " .. f.threatAlias) or "")
         .. (IsSecret(status) and ", status secret" or "")
-    SetThreatText(f, u, onYou, scaled, col, tank, grouped)
+    -- (when the color is only a "not pulling" fallback because the % is hidden, keep the
+    -- % text white rather than claim it's green)
+    local textCol = col
+    if onYou == false and not tank and pS ~= 1 and pScaled == nil then textCol = nil end
+    SetThreatText(f, u, onYou, scaled, textCol, tank, grouped)
 end
 
 end -- threat block
@@ -3933,7 +3944,7 @@ local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
 local function BuildOptions()
     local f = CreateFrame("Frame", "SAOFramesOptions", UIParent)
-    f:SetSize(620, 904)
+    f:SetSize(620, 920)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -3971,7 +3982,7 @@ local function BuildOptions()
     local close = OptButton(f, 22, "X", function() f:Hide() end)
     close:SetPoint("TOPRIGHT", -10, -9)
     -- "What's new": the in-game changelog (SAOMinimap.lua); marked NEW after an update.
-    local news = OptButton(f, 104, function()
+    local news = OptButton(f, 120, function()
         return (ns.HasUnseenChangelog and ns.HasUnseenChangelog()) and "|cffffd24dNEW|r  What's new" or "What's new"
     end, function() if ns.ShowChangelog then ns.ShowChangelog() end end)
     news:SetPoint("RIGHT", close, "LEFT", -8, 0)
@@ -4084,7 +4095,7 @@ ToggleOptions = function(forceShow)
     if not db then return end
     if not optionsFrame then BuildOptions() end
     if forceShow or not optionsFrame:IsShown() then
-        -- shrink to fit short screens (832 tall vs a 768-tall UIParent without UI scale)
+        -- shrink to fit short screens (920 tall vs a 768-tall UIParent without UI scale)
         optionsFrame:SetScale(math.min(1, (UIParent:GetHeight() - 16) / optionsFrame:GetHeight()))
         optionsFrame:Show()
     else
@@ -4344,7 +4355,10 @@ local function HandleCommand(msg)
         lf:RegisterUnitEvent("UNIT_HEALTH", "target")
         pcall(lf.RegisterUnitEvent, lf, "UNIT_COMBAT", "target")
         Print("measuring hit vs health timing on your target for 20 s - keep attacking it.")
+        ns.hpLagRun = (ns.hpLagRun or 0) + 1
+        local run = ns.hpLagRun
         C_Timer.After(20, function()
+            if run ~= ns.hpLagRun then return end -- a newer run took over
             lf:UnregisterAllEvents()
             if #lf.hits == 0 then
                 Print(("no damaging hits seen (%d health updates). The game may not report hits to addons here."):format(#lf.health))
@@ -4565,8 +4579,15 @@ ns.SnapToGrid = function(frame) return SnapToGrid(frame) end
 ns.GetDB = function() return db end
 
 local function Init()
+    local fresh = SAOFramesDB == nil
     SAOFramesDB = SAOFramesDB or {}
     db = SAOFramesDB
+    if fresh then
+        -- brand-new install: nothing to announce in "What's new"
+        local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+        local okV, v = pcall(get, ADDON, "Version")
+        if okV and type(v) == "string" then db.lastSeenVersion, db.announcedVersion = v, v end
+    end
     db.errors = db.errors or {}
     for msg, e in pairs(pendingErrors) do
         if db.errors[msg] then db.errors[msg].count = db.errors[msg].count + e.count else db.errors[msg] = e end
@@ -4662,11 +4683,12 @@ local function Init()
                     CheckCasting(pc)
                 else
                     cb.preview = true
+                    cb.interruptedAt = nil -- a pending interrupt flash must not hide the preview
                     cb.plainTiming = false
                     cb:SetScript("OnUpdate", nil)
                     cb.flash:Hide()
                     cb:SetMinMaxValues(0, 1); cb:SetValue(0.6)
-                    cb:SetStatusBarColor(unpack(CAST_OK))
+                    cb:SetStatusBarColor(1, 0.75, 0.1) -- cast-bar gold
                     cb.text:SetText("Drag to move")
                     cb.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
                     cb:Show()

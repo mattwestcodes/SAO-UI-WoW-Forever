@@ -109,6 +109,7 @@ function ns.ShowChangelog()
     if not log then BuildChangelog() end
     if log:IsShown() then log:Hide() return end
     log:Show()
+    log:Raise()
     local db = DB()
     if db then db.lastSeenVersion = AddonVersion() end
     if ns.RefreshWhatsNew then pcall(ns.RefreshWhatsNew) end
@@ -181,7 +182,9 @@ local function BuildButton()
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- Drag around the minimap edge.
+    button:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
     button:SetScript("OnDragStart", function(self)
+        GameTooltip:Hide()
         self:SetScript("OnUpdate", function()
             local mx, my = Minimap:GetCenter()
             local scale = Minimap:GetEffectiveScale()
@@ -219,10 +222,10 @@ boot:SetScript("OnEvent", function(self)
     if not ok and ns.LogError then ns.LogError("minimap button: " .. tostring(err)) end
     local db = DB()
     if not db then return end
+    -- (a brand-new install is marked as seen by the main addon's Init)
     local v = AddonVersion()
-    if db.lastSeenVersion == nil and not (db.cvarOrigVersion or db.gridSize16 or db.pos) then
-        db.lastSeenVersion = v -- fresh install: nothing to announce
-    elseif db.lastSeenVersion ~= v then
+    if db.lastSeenVersion ~= v and db.announcedVersion ~= v then
+        db.announcedVersion = v -- say it once per version, not on every /reload
         print(("|cff66d9ffSAO Frames|r updated to v%s - type |cffffd27f/sao changelog|r or open the settings to see what's new."):format(v))
     end
 end)
