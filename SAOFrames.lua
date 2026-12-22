@@ -2080,6 +2080,8 @@ local TANK_STATUS = { [0] = T_RED, [1] = T_ORANGE, [2] = T_YELLOW, [3] = T_GREEN
 -- Non-tank, by status when the % is hidden: 0 = safe, 1 = above the tank (about to
 -- pull), 2/3 = you have aggro.
 local DPS_STATUS = { [0] = T_GREEN, [1] = T_ORANGE, [2] = T_RED, [3] = T_RED }
+-- Neutral "in combat with you" color, used only when the game hides every threat answer.
+DPS_STATUS.neutral = { 0.78, 0.86, 1 }
 
 local function DpsColor(pct)
     return pct >= 100 and T_RED or pct >= 80 and T_ORANGE or pct >= 50 and T_YELLOW or T_GREEN
@@ -2111,7 +2113,8 @@ local function PaintThreat(texs, value, plainColor, curve)
         if curve ~= nil and pcall(PaintSecret, texs, value, curve) then return true end
         -- Can't grade a secret value (addon code may not run curves on secrets): still show the arrows,
         -- in a neutral "in combat with you" orange, so aggro is never invisible.
-        for _, t in ipairs(texs) do t:SetVertexColor(T_ORANGE[1], T_ORANGE[2], T_ORANGE[3], 1) end
+        local n = DPS_STATUS.neutral
+        for _, t in ipairs(texs) do t:SetVertexColor(n[1], n[2], n[3], 1) end
         return true, "threat hidden by the game, neutral color"
     end
     if not plainColor then return false end
@@ -2162,53 +2165,52 @@ PaintAggroBool = function(texs, b, u, cYes, cNo)
     return true, "hidden aggro yes/no"
 end
 
--- Threat % text (target/focus frames and nameplates). Secret values are formatted
--- by the client; color follows the arrows when it's known, white otherwise.
--- Threat text range:
---   not tanking: raw % = your threat vs. the current tank's. It goes past 100 - you
---     pull at about 110% in melee range or 130% at range (0-255 from the API).
---   tanking: % of lead over the next player, capped at 300% ("300%+").
-local THREAT_CAP = 300 -- threat text tops out at "300%+"
-local function SetThreatText(f, u, tanking, raw, scaled, color)
+-- Threat % text has one meaning: how close you are to pulling, as your scaled threat
+-- (100% = it's on you). A tank in a group sees the lead over #2 instead, "x1.8".
+local THREAT_CAP = 300 -- lead tops out at "x3+"
+local function SetThreatText(f, u, onYou, scaled, color, tank, grouped)
     local t = f.threatText
     if not t then return end
     local pre = f.isPlate and "" or "THREAT "
-    local ok
-    if not IsSecret(tanking) and tanking == true then
-        -- While it's on you: your % of lead over the next player, capped at 300%
-        -- (solo it reads thousands, e.g. 3890%, so it shows "300%+"). A hidden lead
-        -- value can't be capped, so then it shows your threat % (100%) instead.
-        if UnitThreatPercentageOfLead then
+    local ok = false
+    if onYou == true then
+        if tank and grouped and UnitThreatPercentageOfLead then
             local okL, v = pcall(UnitThreatPercentageOfLead, "player", u)
-            if okL and not IsSecret(v) and type(v) == "number" and v > 0 then
-                if v >= THREAT_CAP then t:SetText(pre .. THREAT_CAP .. "%+")
-                else t:SetFormattedText(pre .. "%.0f%%", v) end
+            if okL then v = Plain(v) else v = nil end
+            if type(v) == "number" and v >= 100 then
+                local lpre = f.isPlate and "x" or "LEAD x"
+                if v >= THREAT_CAP then t:SetText(lpre .. (THREAT_CAP / 100) .. "+")
+                else t:SetFormattedText(lpre .. "%.1f", v / 100) end
                 ok = true
             end
         end
-        if not ok then
-            if IsSecret(scaled) or type(scaled) == "number" then
-                ok = pcall(t.SetFormattedText, t, pre .. "%.0f%%", scaled)
-            end
-            if not ok then t:SetText(pre .. "100%"); ok = true end
-        end
-    elseif not IsSecret(raw) and type(raw) == "number" and raw >= THREAT_CAP then
-        t:SetText(pre .. THREAT_CAP .. "%+"); ok = true
-    elseif IsSecret(raw) or type(raw) == "number" then
-        ok = pcall(t.SetFormattedText, t, pre .. "%.0f%%", raw)
+        if not ok then t:SetText(pre .. "100%"); ok = true end
+    elseif not IsSecret(scaled) and type(scaled) == "number" then
+        t:SetFormattedText(pre .. "%d%%", math.floor(math.min(scaled, 99)))
+        ok = true
+    elseif IsSecret(scaled) then
+        ok = pcall(t.SetFormattedText, t, pre .. "%.0f%%", scaled)
     end
     if not ok then t:Hide() return end
     if color then t:SetTextColor(color[1], color[2], color[3]) else t:SetTextColor(1, 1, 1) end
     t:Show()
 end
 
-ShowSpikes = function(f, on, pulse)
+-- Aggro arrows = "it's on you". hasBool: b is a hidden yes/no; the game shows or hides
+-- the arrows from it (no pulse then, since the pulse animates alpha).
+ShowSpikes = function(f, on, pulse, hasBool, b)
     if not f.spikes then return end
     for _, sp in ipairs(f.spikes) do
         if on then
             sp:Show()
-            if pulse and not sp.anim:IsPlaying() then sp.anim:Play()
-            elseif not pulse and sp.anim:IsPlaying() then sp.anim:Stop() end
+            if hasBool then
+                if sp.anim:IsPlaying() then sp.anim:Stop() end
+                if not (sp.SetAlphaFromBoolean and pcall(sp.SetAlphaFromBoolean, sp, b, 1, 0)) then sp:Hide() end
+            else
+                sp:SetAlpha(1)
+                if pulse and not sp.anim:IsPlaying() then sp.anim:Play()
+                elseif not pulse and sp.anim:IsPlaying() then sp.anim:Stop() end
+            end
         elseif sp:IsShown() then
             sp.anim:Stop(); sp:Hide()
         end
@@ -2219,112 +2221,140 @@ UpdateThreat = function(f)
     local g = f.threatGlow
     if not g then return end
     local u = f.unit
-    local live = db.threat and not f.preview and u and f:IsVisible() and UnitExists(u)
+    -- UnitExists can be hidden on plate tokens: never truth-test it directly.
+    local ex = u and UnitExists(u)
+    local live = db.threat and not f.preview and u and f:IsVisible() and (IsSecret(ex) or ex)
 
-    if f.kind == "enemy" then
-        if not live or not CanAttack(u) then
-            f.threatWhy = not live and "not live" or "not attackable"
-            g:Hide(); ShowSpikes(f, false); f.threatColored = false
-            if f.threatText then f.threatText:Hide() end
-            return
-        end
-        local tanking, status, scaled, raw = UnitDetailedThreatSituation("player", u)
-        if IsSecret(status) or status == nil then
-            -- The simple query is restricted less often than the detailed one: when the
-            -- detailed status is empty or hidden, a readable 0-3 status from it lets the
-            -- plate grade green / orange / red instead of only "on you or not".
-            local okS, st = pcall(UnitThreatSituation, "player", u)
-            if okS then
-                if not IsSecret(st) and st ~= nil then status = st
-                elseif not IsSecret(status) and status == nil and IsSecret(st) then status = st end
-            end
-        end
-        -- Nameplate tokens can be restricted (empty or hidden/secret answers). If this
-        -- plate is also our target / focus / mouseover / a boss, ask through that token,
-        -- so the plate matches the target frame exactly.
-        f.threatAlias = nil
-        if f.isPlate and C_NamePlate and (IsSecret(status) or status == nil or IsSecret(scaled)) then
-            local plate = f:GetParent()
-            for _, alias in ipairs(PLATE_ALIASES) do
-                local ok, ap = pcall(C_NamePlate.GetNamePlateForUnit, alias, false)
-                if ok and ap == plate then
-                    local aTank, aStatus, aScaled, aRaw = UnitDetailedThreatSituation("player", alias)
-                    if not IsSecret(aStatus) and aStatus == nil then aStatus = UnitThreatSituation("player", alias) end
-                    -- Use the alias answer only if it's more readable than what we had.
-                    if not IsSecret(aStatus) and aStatus ~= nil then
-                        tanking, status, scaled, raw = aTank, aStatus, aScaled, aRaw
-                        u = alias
-                        f.threatAlias = alias
-                    end
-                    break
-                end
-            end
-        end
-        -- Not on this mob's threat list (yet): nothing to show.
-        if not IsSecret(status) and status == nil then
-            f.threatWhy = "no threat data (not in combat with you, or blocked)"
-            g:Hide(); ShowSpikes(f, false); f.threatColored = false
-            if f.threatText then f.threatText:Hide() end
-            return
-        end
-
-        local texs = f.threatTexs or {}
-        f.threatTexs = texs
-        wipe(texs)
-        texs[1] = g
-        -- A mob tagged by someone else keeps its grey bar even once it's fighting you
-        -- (the glow and arrows still show your threat).
-        local tapped = Plain(UnitIsTapDenied(u)) == true
-        local selRed = IsTargetEnemy(f, f.unit)
-        if db.threatBars and not tapped and not selRed then texs[#texs + 1] = f.bar:GetStatusBarTexture() end
-        if f.spikes then for _, sp in ipairs(f.spikes) do texs[#texs + 1] = sp end end
-        local ok, pulse, why
-        if IsTank() and IsSecret(status) then
-            -- Hidden threat: the game still lets us color from a hidden yes/no
-            -- ("am I tanking it?"): green = yours, red = lost.
-            ok, why = PaintAggroBool(texs, tanking, u, T_GREEN, T_RED)
-            if not ok then ok, why = PaintThreat(texs, status, nil, nil) end
-            pulse = false
-        elseif IsTank() then
-            ok, why = PaintThreat(texs, status, TANK_STATUS[status], nil)
-            pulse = status <= 1
-        elseif IsSecret(status) then
-            -- Hidden threat, non-tank: red = it's on you, green = it isn't.
-            ok, why = PaintAggroBool(texs, tanking, u, T_RED, T_GREEN)
-            if not ok then ok, why = PaintThreat(texs, status, nil, nil) end
-            pulse = false
-        elseif not IsSecret(scaled) and scaled ~= nil then
-            ok, why = PaintThreat(texs, scaled, DpsColor(scaled), nil)
-            pulse = scaled >= 100
-        else
-            -- Percentage hidden (secret) or missing. Addon code can't run a curve on a
-            -- secret, so grade by the coarse status instead (Plater does the same).
-            -- No percentage (e.g. only the simple status came back): grade by status,
-            -- 3 = you have aggro (red) ... 0 = low threat (green).
-            ok, why = PaintThreat(texs, status, not IsSecret(status) and DPS_STATUS[status] or nil, nil)
-            pulse = IsSecret(status) or status >= 2
-        end
-        f.threatWhy = ok and ("shown" .. (why and (" (" .. why .. ")") or "")
-            .. (f.threatAlias and (" via " .. f.threatAlias) or "")
-            .. (IsSecret(status) and ", status secret" or "")) or "paint failed"
-        g:SetShown(ok)
-        ShowSpikes(f, ok, pulse)
-        f.threatColored = db.threatBars and ok and not tapped and not selRed or false
-        if ok then
-            -- Text color matches the arrows (scaled % already accounts for the
-            -- 110% / 130% pull margin: 100 scaled = you pull).
-            local col
-            if IsTank() then col = not IsSecret(status) and TANK_STATUS[status] or nil
-            elseif not IsSecret(scaled) and type(scaled) == "number" then col = DpsColor(scaled)
-            elseif not IsSecret(status) then col = DPS_STATUS[status] end
-            SetThreatText(f, u, tanking, raw, scaled, col)
-        elseif f.threatText then
-            f.threatText:Hide()
-        end
-    else
+    if f.kind ~= "enemy" then
+        -- Own / party / raid frames: that person's highest aggro state.
         if not live then g:Hide() return end
-        g:SetShown(SetThreatTexture(g, UnitThreatSituation(u), THREAT_DPS, threatCurveDps))
+        local st = UnitThreatSituation(u)
+        -- Solo, status 1 on your own frame = a mob with no target (stunned / CC'd at the
+        -- pull) whose list you top: that's aggro, not "close to pulling".
+        if not IsSecret(st) and st == 1 and not IsInGroup() and Plain(UnitIsUnit(u, "player")) then
+            st = 3
+        end
+        g:SetShown(SetThreatTexture(g, st, THREAT_DPS, threatCurveDps))
+        return
     end
+
+    if not live or not CanAttack(u) then
+        f.threatWhy = not live and "not live" or "not attackable"
+        g:Hide(); ShowSpikes(f, false); f.threatColored = false
+        if f.threatText then f.threatText:Hide() end
+        return
+    end
+    local tanking, status, scaled = UnitDetailedThreatSituation("player", u)
+    if IsSecret(status) or status == nil then
+        local okS, st = pcall(UnitThreatSituation, "player", u)
+        if okS then
+            if not IsSecret(st) and st ~= nil then status = st
+            elseif not IsSecret(status) and status == nil and IsSecret(st) then status = st end
+        end
+    end
+    -- Plate tokens can be restricted: if this plate is also target / focus / mouseover /
+    -- a boss, ask through that token instead.
+    f.threatAlias = nil
+    if f.isPlate and C_NamePlate and (IsSecret(status) or status == nil or IsSecret(scaled) or IsSecret(tanking)) then
+        local plate = f:GetParent()
+        for _, alias in ipairs(PLATE_ALIASES) do
+            local ok, ap = pcall(C_NamePlate.GetNamePlateForUnit, alias, false)
+            if ok and ap == plate then
+                local aTank, aStatus, aScaled = UnitDetailedThreatSituation("player", alias)
+                if not IsSecret(aStatus) and aStatus == nil then aStatus = UnitThreatSituation("player", alias) end
+                if not IsSecret(aStatus) and aStatus ~= nil then
+                    tanking, status, scaled = aTank, aStatus, aScaled
+                    u = alias
+                    f.threatAlias = alias
+                end
+                break
+            end
+        end
+    end
+    if not IsSecret(status) and status == nil then
+        f.threatWhy = "no threat data (not in combat with you, or blocked)"
+        g:Hide(); ShowSpikes(f, false); f.threatColored = false
+        if f.threatText then f.threatText:Hide() end
+        return
+    end
+
+    -- Is it on you? true / false from readable values, nil when the game hides it.
+    local tank, grouped = IsTank(), IsInGroup()
+    local pT, pS, pScaled = Plain(tanking), Plain(status), Plain(scaled)
+    if type(pScaled) ~= "number" then pScaled = nil end
+    local okM, tgtMe = pcall(UnitIsUnit, u .. "target", "player")
+    if not okM then tgtMe = nil end
+    local pMe = Plain(tgtMe)
+    local okE, tgtEx = pcall(UnitExists, u .. "target")
+    local tgtKnown -- true / false when readable, else nil
+    if okE then tgtKnown = Plain(tgtEx) end
+    local onYou
+    if pT == true or (pS and pS >= 2) or (pScaled and pScaled >= 100) or pMe == true then
+        onYou = true -- (pMe also catches social pulls, which report status 0)
+    elseif tgtKnown == false and not grouped and pS ~= 0 then
+        -- Solo and it has no target (stunned / CC'd at the pull): the game says "not
+        -- tanking", status 1, scaled ~77-91, but you're the one on its list.
+        onYou = true
+    elseif pS ~= nil then
+        onYou = false
+    elseif pT == false and pMe == false and tgtKnown == true then
+        onYou = false -- status hidden, but it's plainly attacking someone else
+    end
+
+    local texs = f.threatTexs or {}
+    f.threatTexs = texs
+    wipe(texs)
+    texs[1] = g
+    local tapped = Plain(UnitIsTapDenied(u)) == true
+    local selRed = IsTargetEnemy(f, f.unit)
+    local tint = db.threatBars and not tapped and not selRed
+    if tint then texs[#texs + 1] = f.bar:GetStatusBarTexture() end
+    if f.spikes then for _, sp in ipairs(f.spikes) do texs[#texs + 1] = sp end end
+
+    local col, arrows, pulse, why, hasBool, b, ok
+    if onYou == true then
+        arrows = true
+        if tank then
+            col = pS == 2 and T_YELLOW or T_GREEN
+            pulse = pS == 2
+            why = pS == 2 and "on you, slipping" or "on you"
+        else
+            col, pulse, why = T_RED, grouped, "on you"
+        end
+    elseif onYou == false then
+        if pS == 1 then
+            col, why = T_ORANGE, tank and "coming back to you" or "pulling"
+        elseif tank then
+            col, why = T_RED, "lost"
+        else
+            -- not on you: graded by how close you are to pulling (green / yellow / orange)
+            col, why = pScaled and DpsColor(pScaled) or T_GREEN, "safe"
+        end
+    elseif IsSecret(tanking) then
+        b, hasBool = tanking, true
+    elseif IsSecret(tgtMe) then
+        b, hasBool = tgtMe, true
+    end
+
+    if col then
+        ok = PaintThreat(texs, nil, col)
+    elseif hasBool then
+        ok = (PaintAggroBool(texs, b, u, tank and T_GREEN or T_RED, tank and T_RED or T_GREEN))
+        why = "hidden on-you yes/no"
+    end
+    if not ok then
+        -- Nothing readable: a neutral glow that only says "in combat with you".
+        wipe(texs); texs[1] = g
+        PaintThreat(texs, nil, DPS_STATUS.neutral)
+        col, hasBool, arrows, tint = nil, false, false, false
+        why = "threat hidden by the game"
+    end
+    g:Show()
+    if hasBool then ShowSpikes(f, true, false, true, b) else ShowSpikes(f, arrows == true, pulse) end
+    f.threatColored = tint and true or false
+    f.threatWhy = "shown (" .. why .. ")" .. (f.threatAlias and (" via " .. f.threatAlias) or "")
+        .. (IsSecret(status) and ", status secret" or "")
+    SetThreatText(f, u, onYou, scaled, col, tank, grouped)
 end
 
 end -- threat block
