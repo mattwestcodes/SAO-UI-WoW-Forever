@@ -3769,6 +3769,8 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao clicks      - what each of your last right-clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
+    print("  /sao changelog   - what's new in this version")
+    print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
     print("  /sao rarenotice  - \"Rare enemy detected\" notice when a rare appears (now " .. (db.rareNotice ~= false and "on" or "off") .. ")")
     print("  /sao raresound   - chime with the rare notice (now " .. (db.rareSound ~= false and "on" or "off") .. ")")
     print("  /sao castbar     - SAO player cast bar instead of Blizzard's (now " .. (db.playerCast ~= false and "on" or "off") .. ", needs /reload)")
@@ -3901,7 +3903,7 @@ local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
 local function BuildOptions()
     local f = CreateFrame("Frame", "SAOFramesOptions", UIParent)
-    f:SetSize(620, 880)
+    f:SetSize(620, 904)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -3938,6 +3940,12 @@ local function BuildOptions()
 
     local close = OptButton(f, 22, "X", function() f:Hide() end)
     close:SetPoint("TOPRIGHT", -10, -9)
+    -- "What's new": the in-game changelog (SAOMinimap.lua); marked NEW after an update.
+    local news = OptButton(f, 104, function()
+        return (ns.HasUnseenChangelog and ns.HasUnseenChangelog()) and "|cffffd24dNEW|r  What's new" or "What's new"
+    end, function() if ns.ShowChangelog then ns.ShowChangelog() end end)
+    news:SetPoint("RIGHT", close, "LEFT", -8, 0)
+    ns.RefreshWhatsNew = function() if f:IsShown() then RefreshOptions() end end
 
     local y = -46
     local function Place(widget, h) widget:SetPoint("TOPLEFT", 16, y); y = y - (h or 24) end
@@ -4014,6 +4022,7 @@ local function BuildOptions()
     Place(OptCheck(f, "Target frame bar always red on enemies", function() return db.targetRed end, function() Run("targetred") end))
     Place(OptCheck(f, "Power bars under enemy nameplates", function() return db.plateMana ~= false end, function() Run("platemana") end))
     Place(OptCheck(f, "Rare enemy system notice", function() return db.rareNotice ~= false end, function() Run("rarenotice") end))
+    Place(OptCheck(f, "Minimap button", function() return db.minimapButton ~= false end, function() Run("minimap") end))
     Place(OptCheck(f, "Dark background behind frames", function() return db.background end, function() Run("bg") end))
     Place(OptCheck(f, "Smooth bar animation", function() return db.smooth end, function() Run("smooth") end))
     Place(OptCheck(f, "Hide Blizzard unit and raid frames (reloads UI)", function() return db.hideBlizzard end,
@@ -4326,6 +4335,12 @@ local function HandleCommand(msg)
             Print(("%d damaging hits, %d health updates. Health arrived %s the hit: typical %.2f s; %d of %d within 0.1 s."):format(
                 #lf.hits, #lf.health, mid >= 0 and "after" or "before", math.abs(mid), within, #offs))
         end)
+    elseif cmd == "minimap" then
+        db.minimapButton = db.minimapButton == false
+        if ns.UpdateMinimapButton then pcall(ns.UpdateMinimapButton) end
+        Print("minimap button " .. (db.minimapButton and "shown." or "hidden."))
+    elseif cmd == "changelog" or cmd == "news" then
+        if ns.ShowChangelog then ns.ShowChangelog() end
     elseif cmd == "rarenotice" then
         db.rareNotice = db.rareNotice == false
         Print("rare enemy system notice " .. (db.rareNotice and "on." or "off."))

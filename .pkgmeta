@@ -8,3 +8,4 @@ ignore:
   - CURSEFORGE.md
   - .github
   - screenshots
+  - tools

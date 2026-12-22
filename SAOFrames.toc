@@ -5,7 +5,7 @@
 ## Version: 1.6.3
 ## Category: Unit Frames
 ## SavedVariables: SAOFramesDB
-## IconTexture: Interface\Icons\INV_Sword_04
+## IconTexture: Interface\AddOns\SAOFrames\Media\MinimapIcon
 ## AddonCompartmentFunc: SAOFrames_OnAddonCompartmentClick
 ## X-Curse-Project-ID: 1826801
 
@@ -18,3 +18,5 @@ SAOLootWindow.lua
 SAOTrade.lua
 SAOMerchant.lua
 SAOQuest.lua
+SAOChangelog.lua
+SAOMinimap.lua
