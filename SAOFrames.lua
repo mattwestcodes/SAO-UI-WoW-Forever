@@ -67,8 +67,8 @@ local C_RED    = { 0.90, 0.16, 0.16 }
 local C_GREY   = { 0.45, 0.45, 0.45 }
 
 -- Layout (unscaled pixels).
-local PANEL_W, PANEL_H = 436, 58           -- player / target / party
-local BAR_X, BAR_Y, BAR_W, BAR_H = 128, -8, 256, 32 -- BAR_X = room for the name column
+local PANEL_W, PANEL_H = 436, 62           -- player / target / party
+local BAR_X, BAR_Y, BAR_W, BAR_H = 128, -8, 256, 36 -- BAR_X = room for the name column
 local AURA_GAP = 18 -- aura rows start this far under the health bar (clears the power bar and LV line)
 local RAID_W, RAID_H, RAID_GAP = 140, 52, 4 -- one raid button
 local RAID_BAR_W, RAID_BAR_H = 112, 14
@@ -1697,7 +1697,7 @@ local function PlaceLeftSpike(f)
     w = (ok and not IsSecret(w) and w) and math.min(w, boxW) or boxW
     local sp = f.spikes[1]
     sp:ClearAllPoints()
-    sp:SetPoint("RIGHT", f.bar, "TOPLEFT", -(w + 6) - 8, -13)
+    sp:SetPoint("RIGHT", f.bar, "TOPLEFT", -(w + 6) - 8, -15)
 end
 
 -- Level text colored by difficulty vs. your level:
@@ -2466,27 +2466,28 @@ local function CreateUnitFrame(cfg, parent)
     if cfg.party then
         f.roleIcon = f:CreateTexture(nil, "OVERLAY")
         f.roleIcon:SetSize(16, 16)
-        f.roleIcon:SetPoint("RIGHT", f.bar, "TOPLEFT", -3, -13)
+        f.roleIcon:SetPoint("RIGHT", f.bar, "TOPLEFT", -3, -15)
         f.roleIcon:Hide()
         f.name:SetPoint("RIGHT", f.roleIcon, "LEFT", -4, 0)
         f.name:SetWidth(BAR_X - 35)
     else
-        f.name:SetPoint("RIGHT", f.bar, "TOPLEFT", -6, -13)
+        f.name:SetPoint("RIGHT", f.bar, "TOPLEFT", -6, -15)
     end
 
-    AddPowerBar(f, 3, -25, 180, 7, true)
+    AddPowerBar(f, 3, -28, 180, 7, true) -- just under the bar's thick part (36 * 46/64 = 26)
 
     -- "96 / 100   96%   LV: 27" under the bar's right side.
     AddRaidMark(f, 22, "BOTTOMRIGHT", f.bar, "TOPLEFT", -6, 4) -- raid marker above the name (the cast bar sits above the bar)
 
     f.lv = f:CreateFontString(nil, "OVERLAY")
     SetFont(f.lv, 12)
-    f.lv:SetPoint("TOPRIGHT", f.bar, "TOPRIGHT", -12, -35)
+    f.lv:SetPoint("TOPRIGHT", f.bar, "TOPRIGHT", -12, -39)
 
     -- HP % inside the bar (thick part, right side); "cur / max" stays under the bar.
     f.pct = f.barText:CreateFontString(nil, "OVERLAY", nil, 7)
     SetFont(f.pct, 13, true)
-    f.pct:SetPoint("LEFT", f.bar, "TOPLEFT", 10, -math.floor(BAR_H * 26 / 64 + 0.5))
+    -- centred on the fill (texture rows 12-40 of 64), 1 px lower: digits sit high in the font
+    f.pct:SetPoint("LEFT", f.bar, "TOPLEFT", 10, -math.floor(BAR_H * 26 / 64 + 0.5) - 1)
     f.pct:SetJustifyH("LEFT")
 
     -- "cur / max" inside the bar too, right after the %.
@@ -2505,7 +2506,7 @@ local function CreateUnitFrame(cfg, parent)
         f.threatText:SetJustifyH("RIGHT")
         f.threatText:Hide()
         -- Aggro spikes either side of the frame, pulsing outward.
-        AddSpikes(f, 44, 28, { "RIGHT", f.bar, "TOPLEFT", -(BAR_X - 12) - 10, -13 }, { "LEFT", f.badge, "RIGHT", 4, 0 }, 5)
+        AddSpikes(f, 44, 28, { "RIGHT", f.bar, "TOPLEFT", -(BAR_X - 12) - 10, -15 }, { "LEFT", f.badge, "RIGHT", 4, 0 }, 5)
         f.spikeHugsName = true
     end
     if not cfg.party then
