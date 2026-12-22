@@ -1,9 +1,6 @@
 # Local SAO font (user-supplied, never published)
 Fonts/*.ttf
 Fonts/*.otf
-Sounds/*.wav
-Sounds/*.mp3
-Sounds/*.ogg
 *.bak
 *.orig
 .DS_Store

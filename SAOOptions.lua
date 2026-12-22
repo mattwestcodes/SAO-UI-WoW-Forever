@@ -151,23 +151,6 @@ if StaticPopupDialogs then
     }
 end
 
--- Optional "SAO menu" jingle when the window opens: the user's own file if present,
--- else a soft built-in chime.
-local function PlayMenuSound()
-    local db = DB()
-    if not db or db.optionsSound == false then return end
-    local base = "Interface\\AddOns\\" .. ADDON .. "\\Sounds\\SAOMenu"
-    if PlaySoundFile then
-        local ok, willPlay = pcall(PlaySoundFile, base .. ".ogg", "SFX")
-        if ok and willPlay then return end
-        ok, willPlay = pcall(PlaySoundFile, base .. ".mp3", "SFX")
-        if ok and willPlay then return end
-    end
-    if PlaySound then
-        pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPEN or 850, "SFX")
-    end
-end
-
 ---------------------------------------------------------------------------
 -- Widgets
 ---------------------------------------------------------------------------
@@ -483,8 +466,6 @@ local function BuildGeneral(p)
         Saved("smooth"), Cmd("smooth"))
     Toggle(p, "Minimap button", "Left-click opens settings, right-click locks / unlocks",
         Saved("minimapButton", true), Cmd("minimap"))
-    Toggle(p, "Menu sound when opening settings", "Plays Sounds\\SAOMenu.ogg if you add one, else a soft chime",
-        Saved("optionsSound", true), Cmd("menusound"))
 
     Header(p, "Blizzard UI")
     Toggle(p, "Hide Blizzard unit and raid frames", "Hides the default frames SAO replaces. Reloads the UI",
@@ -831,10 +812,8 @@ function ns.OptionsToggle(forceShow)
     if not DB() then return end
     if not win then Build() end
     if forceShow or not win:IsShown() then
-        local opening = not win:IsShown()
         win:SetScale(math.min(1, (UIParent:GetHeight() - 16) / WIN_H))
         win:Show()
-        if opening then PlayMenuSound() end
     else
         win:Hide()
     end

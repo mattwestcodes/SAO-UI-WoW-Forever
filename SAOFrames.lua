@@ -3868,7 +3868,6 @@ local function Help()
     print("  /sao grid    - show grid while unlocked (now " .. (db.grid and "on" or "off") .. ")")
     print("  /sao snap    - snap dropped frames to the grid (now " .. (db.snap and "on" or "off") .. ")")
     print("  /sao gridsize <8-128>  - grid spacing (now " .. db.gridSize .. ")")
-    print("  /sao menusound  - sound when opening the settings (now " .. (db.optionsSound ~= false and "on" or "off") .. ")")
     print("  /sao reset   - reset positions and scale")
     print("  /sao errors  - list errors this addon has caused (clearerrors to reset)")
     print("  /sao debug   - report what the debuff scan sees (works in combat)")
@@ -4231,9 +4230,6 @@ local function HandleCommand(msg)
     elseif cmd == "rarenotice" then
         db.rareNotice = db.rareNotice == false
         Print("rare enemy system notice " .. (db.rareNotice and "on." or "off."))
-    elseif cmd == "menusound" then
-        db.optionsSound = db.optionsSound == false
-        Print("settings menu sound " .. (db.optionsSound and "on." or "off."))
     elseif cmd == "raresound" then
         db.rareSound = db.rareSound == false
         Print("rare notice chime " .. (db.rareSound and "on." or "off."))
