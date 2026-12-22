@@ -11,3 +11,6 @@ ignore:
   - tools
   - Fonts/*.ttf
   - Fonts/*.otf
+  - Sounds/*.ogg
+  - Sounds/*.mp3
+  - Sounds/*.wav

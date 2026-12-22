@@ -3649,6 +3649,7 @@ function ns.UpdateSnapButton()
         snapBtn:SetScript("OnClick", function()
             db.snap = not db.snap
             ns.UpdateSnapButton()
+            if ns.OptionsRefresh then pcall(ns.OptionsRefresh) end -- settings' Snap switch
         end)
         snapBtn:SetScript("OnEnter", function(self) self.edge:SetColorTexture(1, 1, 1, 0.95) end)
         snapBtn:SetScript("OnLeave", function(self) self.edge:SetColorTexture(0.85, 0.9, 1, 0.6) end)
@@ -3867,21 +3868,20 @@ local function Help()
     print("  /sao grid    - show grid while unlocked (now " .. (db.grid and "on" or "off") .. ")")
     print("  /sao snap    - snap dropped frames to the grid (now " .. (db.snap and "on" or "off") .. ")")
     print("  /sao gridsize <8-128>  - grid spacing (now " .. db.gridSize .. ")")
+    print("  /sao menusound  - sound when opening the settings (now " .. (db.optionsSound ~= false and "on" or "off") .. ")")
     print("  /sao reset   - reset positions and scale")
     print("  /sao errors  - list errors this addon has caused (clearerrors to reset)")
     print("  /sao debug   - report what the debuff scan sees (works in combat)")
 end
 
 ---------------------------------------------------------------------------
--- Options window (/sao). Every control runs the matching /sao command, so the
--- window and the slash commands always behave the same.
+-- Options window (/sao). The tabbed window itself lives in SAOOptions.lua
+-- (ns.OptionsToggle / ns.OptionsRefresh / ns.OptionsShown); every control there
+-- runs the matching /sao command, so the window and the slash commands agree.
 ---------------------------------------------------------------------------
 
-local RefreshOptions, ToggleOptions, OptButton -- defined in the options block below
+local RefreshOptions, ToggleOptions -- defined in the options block below
 do
-local optionsFrame
-local optionWidgets = {}
-
 local function Run(cmd) SlashCmdList.SAOFRAMES(cmd) end
 
 StaticPopupDialogs["SAOFRAMES_CONFIRM"] = {
@@ -3893,6 +3893,7 @@ StaticPopupDialogs["SAOFRAMES_CONFIRM"] = {
 local function Confirm(text, cmd)
     StaticPopup_Show("SAOFRAMES_CONFIRM", text, nil, cmd)
 end
+ns.OptionsConfirm = Confirm -- used by SAOOptions.lua for "reloads UI" toggles
 
 local function AddBorder(f, a)
     for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
@@ -3906,7 +3907,8 @@ local function AddBorder(f, a)
     end
 end
 
-OptButton = function(parent, w, textFn, onClick)
+-- Flat SAO-style button (used by the Esc > Options > AddOns panel in Init).
+ns.OptButton = function(parent, w, textFn, onClick)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, 22)
     local bg = b:CreateTexture(nil, "BACKGROUND")
@@ -3922,224 +3924,22 @@ OptButton = function(parent, w, textFn, onClick)
     b.Refresh = function() b.label:SetText(type(textFn) == "function" and textFn() or textFn) end
     b:SetScript("OnClick", onClick)
     b.Refresh()
-    optionWidgets[#optionWidgets + 1] = b
     return b
 end
 
-local function OptCheck(parent, label, getter, onClick)
-    local c = CreateFrame("Button", nil, parent)
-    c:SetSize(288, 20)
-    local box = CreateFrame("Frame", nil, c)
-    box:SetSize(14, 14)
-    box:SetPoint("LEFT")
-    local bg = box:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.04, 0.05, 0.07, 0.95)
-    AddBorder(box, 0.8)
-    local mark = box:CreateTexture(nil, "OVERLAY")
-    mark:SetPoint("TOPLEFT", 3, -3); mark:SetPoint("BOTTOMRIGHT", -3, 3)
-    mark:SetColorTexture(0.4, 0.85, 1, 1)
-    local text = c:CreateFontString(nil, "OVERLAY")
-    SetFont(text, 11)
-    text:SetPoint("LEFT", box, "RIGHT", 8, 0)
-    text:SetText(label)
-    local hl = c:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(0.45, 0.8, 1, 0.12)
-    c.Refresh = function() mark:SetShown(getter() and true or false) end
-    c:SetScript("OnClick", onClick)
-    c.Refresh()
-    optionWidgets[#optionWidgets + 1] = c
-    return c
-end
-
-local function OptStepper(parent, label, getter, fmt, onStep)
-    local s = CreateFrame("Frame", nil, parent)
-    s:SetSize(288, 22)
-    local text = s:CreateFontString(nil, "OVERLAY")
-    SetFont(text, 11)
-    text:SetPoint("LEFT")
-    text:SetText(label)
-    local minus = OptButton(s, 22, "-", function() onStep(-1) end)
-    minus:SetPoint("LEFT", 170, 0)
-    local val = s:CreateFontString(nil, "OVERLAY")
-    SetFont(val, 11)
-    val:SetPoint("LEFT", minus, "RIGHT", 0, 0)
-    val:SetWidth(52)
-    local plus = OptButton(s, 22, "+", function() onStep(1) end)
-    plus:SetPoint("LEFT", val, "RIGHT", 0, 0)
-    s.Refresh = function() val:SetText(fmt:format(getter())) end
-    s.Refresh()
-    optionWidgets[#optionWidgets + 1] = s
-    return s
-end
-
 RefreshOptions = function()
-    if not optionsFrame or not optionsFrame:IsShown() then return end
-    for _, w in ipairs(optionWidgets) do w.Refresh() end
-end
-
-local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
-
-local function BuildOptions()
-    local f = CreateFrame("Frame", "SAOFramesOptions", UIParent)
-    f:SetSize(620, 944)
-    f:SetPoint("CENTER")
-    f:SetFrameStrata("DIALOG")
-    f:SetClampedToScreen(true)
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    tinsert(UISpecialFrames, "SAOFramesOptions") -- Escape closes it
-
-    local bg = f:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(1, 1, 1, 1)
-    bg:SetGradient("VERTICAL", CreateColor(0.06, 0.07, 0.10, 0.95), CreateColor(0.13, 0.15, 0.19, 0.95))
-    AddBorder(f, 0.75)
-
-    local title = f:CreateFontString(nil, "OVERLAY")
-    SetFont(title, 16, true)
-    title:SetPoint("TOPLEFT", 16, -12)
-    title:SetText("SAO Frames")
-    local sub = f:CreateFontString(nil, "OVERLAY")
-    SetFont(sub, 10)
-    sub:SetPoint("LEFT", title, "RIGHT", 8, -1)
-    sub:SetTextColor(0.55, 0.85, 1)
-    sub:SetText("OPTIONS")
-    local rule = f:CreateTexture(nil, "ARTWORK")
-    rule:SetColorTexture(0.4, 0.85, 1, 0.8)
-    rule:SetPoint("TOPLEFT", 12, -36); rule:SetPoint("TOPRIGHT", -12, -36)
-    local divider = f:CreateTexture(nil, "ARTWORK")
-    divider:SetColorTexture(0.4, 0.85, 1, 0.35)
-    divider:SetPoint("TOPLEFT", 306, -48); divider:SetPoint("BOTTOMLEFT", 306, 16)
-    divider:SetWidth(1)
-    rule:SetHeight(1)
-
-    local close = OptButton(f, 22, "X", function() f:Hide() end)
-    close:SetPoint("TOPRIGHT", -10, -9)
-    -- "What's new": the in-game changelog (SAOMinimap.lua); marked NEW after an update.
-    local news = OptButton(f, 120, function()
-        return (ns.HasUnseenChangelog and ns.HasUnseenChangelog()) and "|cffffd24dNEW|r  What's new" or "What's new"
-    end, function() if ns.ShowChangelog then ns.ShowChangelog() end end)
-    news:SetPoint("RIGHT", close, "LEFT", -8, 0)
-    ns.RefreshWhatsNew = function() if f:IsShown() then RefreshOptions() end end
-
-    local y = -46
-    local function Place(widget, h) widget:SetPoint("TOPLEFT", 16, y); y = y - (h or 24) end
-    local function Header(text)
-        y = y - 6
-        local h = f:CreateFontString(nil, "OVERLAY")
-        SetFont(h, 12, true)
-        h:SetTextColor(0.55, 0.85, 1)
-        h:SetPoint("TOPLEFT", 16, y)
-        h:SetText(text)
-        y = y - 20
-    end
-
-    -- Right-hand column: the SAO window modules (meter, chat, social, loot, trade, vendor).
-    local y2 = -52
-    local h2 = f:CreateFontString(nil, "OVERLAY")
-    SetFont(h2, 12, true)
-    h2:SetTextColor(0.55, 0.85, 1)
-    h2:SetPoint("TOPLEFT", 320, y2)
-    h2:SetText("SAO WINDOWS")
-    y2 = y2 - 20
-    local function Place2(widget) widget:SetPoint("TOPLEFT", 320, y2); y2 = y2 - 24 end
-    local function ModCheck(label, isOn, cmd)
-        Place2(OptCheck(f, label, function() return ns[isOn] and ns[isOn]() end, function() Run(cmd) end))
-    end
-    ModCheck("Damage / heal meter", "IsMeterShown", "meter")
-    ModCheck("SAO chat windows", "IsChatEnabled", "chat")
-    ModCheck("SAO social menu button", "IsSocialEnabled", "socialtoggle")
-    ModCheck("SAO need / greed / pass rolls", "IsLootEnabled", "loot")
-    ModCheck("SAO loot window", "IsLootWindowEnabled", "lootwindow")
-    ModCheck("SAO trade window", "IsTradeEnabled", "trade")
-    ModCheck("SAO vendor (buy / sell) window", "IsMerchantEnabled", "merchant")
-    ModCheck("SAO quest and NPC talk windows", "IsQuestEnabled", "quest")
-    local prev = OptButton(f, 140, "Preview loot roll", function() Run("loottest") end)
-    Place2(prev)
-    local prevW = OptButton(f, 140, "Preview loot window", function() Run("lootwindowtest") end)
-    Place2(prevW)
-    Place2(OptButton(f, 140, "Preview trade window", function() Run("tradetest") end))
-
-    Header("LAYOUT")
-    local lockBtn = OptButton(f, 140, function() return db.locked and "Unlock frames" or "Lock frames" end,
-        function() Run(db.locked and "unlock" or "lock") end)
-    Place(lockBtn, 0)
-    local resetBtn = OptButton(f, 140, "Reset positions",
-        function() Confirm("Reset all SAO Frames positions and sizes?", "reset") end)
-    resetBtn:SetPoint("TOPLEFT", 164, y)
-    y = y - 28
-    Place(OptCheck(f, "Show grid while unlocked", function() return db.grid end, function() Run("grid") end))
-    Place(OptCheck(f, "Snap frames to the grid", function() return db.snap end, function() Run("snap") end))
-    Place(OptStepper(f, "Grid spacing", function() return db.gridSize end, "%d",
-        function(d) Run("gridsize " .. Clamp(db.gridSize + d * 8, 8, 128)) end))
-    Place(OptStepper(f, "Frame size", function() return db.scale end, "%.2f",
-        function(d) Run(("scale %.2f"):format(Clamp(db.scale + d * 0.05, 0.5, 2))) end))
-    Place(OptStepper(f, "Raid frame size", function() return db.raidScale end, "%.2f",
-        function(d) Run(("raidscale %.2f"):format(Clamp(db.raidScale + d * 0.05, 0.4, 2))) end))
-
-    Header("FEATURES")
-    Place(OptCheck(f, "SAO font (Fonts\\SAOUI.ttf, reloads UI)", function() return db.saoFont end,
-        function() Confirm("Toggle the SAO font? This reloads your UI.", "font") end))
-    Place(OptCheck(f, "SAO nameplates (reloads UI)", function() return db.nameplates end,
-        function() Confirm("Toggle SAO nameplates? This reloads your UI.", "plates") end))
-    Place(OptCheck(f, "Friendly player health bars", function() return db.friendlyPlates end, function() Run("friendly") end))
-    Place(OptCheck(f, "Friendly NPC health bars", function() return db.friendlyNPCs end, function() Run("friendlynpcs") end))
-    Place(OptCheck(f, "Dungeon friendly plates: class colors, no realm", function() return db.dungeonFriendlyStyle ~= false end, function() Run("dungeonplates") end))
-    Place(OptCheck(f, "Clicks pass through friendly nameplates", function() return db.friendlyClickThrough ~= false end, function() Run("clickthrough") end))
-    Place(OptCheck(f, "Threat glow and aggro arrows", function() return db.threat end, function() Run("threat") end))
-    Place(OptCheck(f, "Color enemy levels by difficulty", function() return db.levelColors end, function() Run("levels") end))
-    Place(OptCheck(f, "Show incoming heals on health bars", function() return db.healPredict end, function() Run("heals") end))
-    Place(OptCheck(f, "Show shields (absorbs) on health bars", function() return db.absorbs end, function() Run("absorbs") end))
-    Place(OptCheck(f, "Guild names under player names", function() return db.guildNames ~= false end, function() Run("guilds") end))
-    Place(OptCheck(f, "Floating Z's while resting", function() return db.restZ ~= false end, function() Run("restz") end))
-    Place(OptCheck(f, "Elite / rare / boss borders", function() return db.eliteBorders end, function() Run("elite") end))
-    Place(OptCheck(f, "Color enemy health bars by threat", function() return db.threatBars end, function() Run("threatbars") end))
-    Place(OptCheck(f, "Target frame bar always red on enemies", function() return db.targetRed end, function() Run("targetred") end))
-    Place(OptCheck(f, "Power bars under enemy nameplates", function() return db.plateMana ~= false end, function() Run("platemana") end))
-    Place(OptCheck(f, "Rare enemy system notice", function() return db.rareNotice ~= false end, function() Run("rarenotice") end))
-    Place(OptCheck(f, "Minimap button", function() return db.minimapButton ~= false end, function() Run("minimap") end))
-    Place(OptCheck(f, "Flight path timer", function() return db.flightTimer ~= false end, function() Run("flight") end))
-    Place(OptCheck(f, "Dark background behind frames", function() return db.background end, function() Run("bg") end))
-    Place(OptCheck(f, "Smooth bar animation", function() return db.smooth end, function() Run("smooth") end))
-    Place(OptCheck(f, "Hide Blizzard unit and raid frames (reloads UI)", function() return db.hideBlizzard end,
-        function() Confirm("Toggle Blizzard's unit and raid frames? This reloads your UI.", "blizz") end))
-    Place(OptCheck(f, "Hide Blizzard raid tools tab (reloads UI)", function() return db.hideRaidTools end,
-        function() Confirm("Toggle Blizzard's raid tools tab (markers, ready check)? This reloads your UI.", "raidtools") end))
-    Place(OptCheck(f, "Raid power bars for everyone (not just healers)", function() return db.raidPowerAll end,
-        function() Run("raidpower") end))
-    Place(OptCheck(f, "Enemy target: show only my debuffs", function() return db.targetOnlyMine end,
-        function() Run("targetdebuffs") end))
-    y = y - 4
-    Place(OptButton(f, 288, function()
-        local r = db.threatRole
-        return "Threat role: " .. (r == "auto" and "Auto (stance / spec)" or r == "TANK" and "Tank" or "DPS / Healer")
-    end, function() Run("tank") end), 30)
-
-    Header("TOOLS")
-    local dbg = OptButton(f, 140, "Debug report", function() Run("debug") end)
-    Place(dbg, 0)
-    local help = OptButton(f, 140, "List / commands", function() Run("help") end)
-    help:SetPoint("TOPLEFT", 164, y)
-
-    f:SetScript("OnShow", RefreshOptions)
-    f:Hide()
-    optionsFrame = f
+    if not ns.OptionsRefresh then return end
+    local ok, err = pcall(ns.OptionsRefresh)
+    if not ok then LogError(err) end
 end
 
 ToggleOptions = function(forceShow)
     if not db then return end
-    if not optionsFrame then BuildOptions() end
-    if forceShow or not optionsFrame:IsShown() then
-        -- shrink to fit short screens (944 tall vs a 768-tall UIParent without UI scale)
-        optionsFrame:SetScale(math.min(1, (UIParent:GetHeight() - 16) / optionsFrame:GetHeight()))
-        optionsFrame:Show()
+    if ns.OptionsToggle then
+        ns.OptionsToggle(forceShow)
     else
-        optionsFrame:Hide()
+        Print("the settings window failed to load (see /sao errors). Commands:")
+        Run("help")
     end
 end
 
@@ -4431,6 +4231,9 @@ local function HandleCommand(msg)
     elseif cmd == "rarenotice" then
         db.rareNotice = db.rareNotice == false
         Print("rare enemy system notice " .. (db.rareNotice and "on." or "off."))
+    elseif cmd == "menusound" then
+        db.optionsSound = db.optionsSound == false
+        Print("settings menu sound " .. (db.optionsSound and "on." or "off."))
     elseif cmd == "raresound" then
         db.rareSound = db.rareSound == false
         Print("rare notice chime " .. (db.rareSound and "on." or "off."))
@@ -4915,7 +4718,7 @@ local function Init()
             SetFont(t, 16, true)
             t:SetPoint("TOPLEFT", 16, -16)
             t:SetText("SAO Frames")
-            local b = OptButton(panel, 220, "Open SAO Frames options", function()
+            local b = ns.OptButton(panel, 220, "Open SAO Frames options", function()
                 if SettingsPanel and SettingsPanel.Close then pcall(SettingsPanel.Close, SettingsPanel, true) end
                 ToggleOptions(true)
             end)
