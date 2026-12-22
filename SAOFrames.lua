@@ -2486,8 +2486,8 @@ local function CreateUnitFrame(cfg, parent)
     -- HP % inside the bar (thick part, right side); "cur / max" stays under the bar.
     f.pct = f.barText:CreateFontString(nil, "OVERLAY", nil, 7)
     SetFont(f.pct, 13, true)
-    -- centred on the fill (texture rows 12-40 of 64), 1 px lower: digits sit high in the font
-    f.pct:SetPoint("LEFT", f.bar, "TOPLEFT", 10, -math.floor(BAR_H * 26 / 64 + 0.5) - 1)
+    -- centred on the fill (texture rows 12-40 of 64): same room above and below the text
+    f.pct:SetPoint("LEFT", f.bar, "TOPLEFT", 10, -(BAR_H * 26 / 64))
     f.pct:SetJustifyH("LEFT")
 
     -- "cur / max" inside the bar too, right after the %.
