@@ -4648,7 +4648,7 @@ local function Init()
     -- Player cast bar: our own SAO bar in place of Blizzard's, movable while unlocked.
     if db.playerCast ~= false then
         local ok, err = pcall(function()
-            local W, H = 220, 16
+            local W, H = 240, 22 -- tall enough that the 10pt spell name sits inside the bar
             local pc = CreateFrame("Frame", "SAOFrames_PlayerCast", UIParent)
             pc:SetSize(W + H + 8, H + 4)
             pc:SetFrameStrata("MEDIUM")
