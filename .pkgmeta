@@ -9,3 +9,5 @@ ignore:
   - .github
   - screenshots
   - tools
+  - Fonts/*.ttf
+  - Fonts/*.otf
