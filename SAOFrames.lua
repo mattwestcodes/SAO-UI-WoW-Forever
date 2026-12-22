@@ -145,6 +145,32 @@ local function Abbrev(v)
     return v
 end
 
+-- Like Abbrev, but with two decimals: 2874 -> "2.87K", 3000 -> "3.00K", 950 -> "950".
+-- Hidden (secret) values go to the client's formatter with two-decimal breakpoints.
+local Abbrev2
+do
+    local BP2 = {
+        { breakpoint = 1e9, abbreviation = "B", significandDivisor = 1e7, fractionDivisor = 100 },
+        { breakpoint = 1e6, abbreviation = "M", significandDivisor = 1e4, fractionDivisor = 100 },
+        { breakpoint = 1e3, abbreviation = "K", significandDivisor = 10,  fractionDivisor = 100 },
+        { breakpoint = 1,   abbreviation = "",  significandDivisor = 1,   fractionDivisor = 1 },
+    }
+    Abbrev2 = function(v)
+        if type(v) == "number" and not (issecretvalue and issecretvalue(v)) then
+            local a = math.abs(v)
+            if a >= 1e9 then return ("%.2fB"):format(math.floor(v / 1e7) / 100) end
+            if a >= 1e6 then return ("%.2fM"):format(math.floor(v / 1e4) / 100) end
+            if a >= 1e3 then return ("%.2fK"):format(math.floor(v / 10) / 100) end
+            return ("%d"):format(v)
+        end
+        if AbbreviateNumbers then
+            local ok, r = pcall(AbbreviateNumbers, v, { breakpointData = BP2 })
+            if ok and r ~= nil then return r end
+        end
+        return Abbrev(v)
+    end
+end
+
 local function Print(msg)
     print("|cff7fd1ffSAO Frames|r: " .. msg)
 end
@@ -1303,19 +1329,9 @@ local function UpdatePower(f)
     if not (db.smooth and pcall(p.SetValue, p, cur, INTERP)) then p:SetValue(cur) end
     if p.text then
         p.text:SetTextColor(c[1] * 0.4 + 0.6, c[2] * 0.4 + 0.6, c[3] * 0.4 + 0.6)
-        local shown = false
-        if token == "MANA" then
-            -- mana as a percentage with two decimals (rage, energy, ... keep the number)
-            if not IsSecret(cur) and not IsSecret(max) and type(max) == "number" and max > 0 then
-                p.text:SetFormattedText("%.2f%%", math.floor(cur / max * 10000) / 100)
-                shown = true
-            elseif UnitPowerPercent then
-                local scale = CurveConstants and CurveConstants.ScaleTo100
-                local okP, pct = pcall(UnitPowerPercent, u, Enum and Enum.PowerType and Enum.PowerType.Mana or 0, true, scale)
-                if okP and scale then shown = pcall(p.text.SetFormattedText, p.text, "%.2f%%", pct) end
-            end
-        end
-        if not shown and not pcall(p.text.SetFormattedText, p.text, "%s", Abbrev(cur)) then p.text:SetText("") end
+        -- mana with two decimals ("1.23K"); rage, energy, ... as whole numbers
+        local num = token == "MANA" and Abbrev2(cur) or Abbrev(cur)
+        if not pcall(p.text.SetFormattedText, p.text, "%s", num) then p.text:SetText("") end
     end
 end
 
@@ -1324,12 +1340,11 @@ end
 -- only reads 19% once the unit is really under 20%.
 local function SetPercentText(fs, p)
     if not IsSecret(p) then
-        -- two decimals, rounded down (so it only reads 100.00% at truly full health)
-        fs:SetFormattedText("%.2f%%", math.floor(p * 100) / 100)
+        fs:SetFormattedText("%d%%", math.floor(p))
         return true
     end
-    -- Secret value: let the client format it.
-    return pcall(fs.SetFormattedText, fs, "%.2f%%", p) or pcall(fs.SetFormattedText, fs, "%d%%", p)
+    -- Secret value: let the client format it; "%d" truncates like floor for positives.
+    return pcall(fs.SetFormattedText, fs, "%d%%", p) or pcall(fs.SetFormattedText, fs, "%.0f%%", p)
 end
 
 -- Incoming heals (all healers), clamped by the game to the unit's missing health.
@@ -1451,7 +1466,7 @@ UpdateHealth = function(f)
         SetBarColor(f, C_GREY); f.hp:SetText("DEAD")
     else
         ColorHealth(f, u, cur, max)
-        if f.pct and not pcall(f.hp.SetFormattedText, f.hp, "%s / %s", Abbrev(cur), Abbrev(max)) then
+        if f.pct and not pcall(f.hp.SetFormattedText, f.hp, "%s / %s", Abbrev2(cur), Abbrev2(max)) then
             f.hp:SetText("")
         end
         local p = HealthPercent(u, cur, max)
