@@ -1,6 +1,7 @@
 SAO FONT
 ========
-Put a font file named exactly  SAOUI.ttf  in this folder, then type /reload in game.
+Put a font file named exactly  SAOUI.ttf  in this folder, then restart the game.
+Optional: a bold weight named  SAOUI-Bold.ttf  is used for bold text.
 SAO Frames detects it automatically and uses it for all its text.
 
 Suggested fonts (download them yourself; check each font's license):

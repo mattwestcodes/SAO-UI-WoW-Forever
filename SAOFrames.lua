@@ -128,7 +128,8 @@ local function SetFont(fs, size, bold)
     -- FontString:SetFont returns nothing, so check with GetFont whether it took.
     -- ns.fontPath is the optional SAO-style font (Fonts\SAOUI.ttf), chosen in Init.
     local flags = bold and "THICKOUTLINE" or "OUTLINE"
-    fs:SetFont(ns.fontPath or (bold and BOLD_FONT or FONT), size, flags)
+    local sao = bold and (ns.fontBoldPath or ns.fontPath) or ns.fontPath
+    fs:SetFont(sao or (bold and BOLD_FONT or FONT), size, flags)
     if not fs:GetFont() then fs:SetFont(STANDARD_TEXT_FONT, size, flags) end
     fs:SetShadowOffset(bold and 2 or 1, bold and -2 or -1)
     fs:SetShadowColor(0, 0, 0, bold and 1 or 0.8)
@@ -4616,16 +4617,21 @@ local function Init()
     end
 
     -- SAO font: use it only if the file exists and actually renders text.
-    ns.fontPath = nil
+    -- Optional bold weight: Fonts\SAOUI-Bold.ttf, used for bold text when present.
+    ns.fontPath, ns.fontBoldPath = nil, nil
     if db.saoFont then
-        local path = "Interface\\AddOns\\" .. ADDON .. "\\Fonts\\SAOUI.ttf"
         local probe = UIParent:CreateFontString(nil, "OVERLAY")
-        -- SetText on a FontString with no font errors ("Font not set"), so only measure
-        -- once GetFont confirms the file loaded.
-        if pcall(probe.SetFont, probe, path, 12, "") and probe:GetFont() then
-            local ok, w = pcall(function() probe:SetText("SAO 123"); return probe:GetStringWidth() end)
-            if ok and not IsSecret(w) and w and w > 0 then ns.fontPath = path end
+        local function Works(file)
+            local path = "Interface\\AddOns\\" .. ADDON .. "\\Fonts\\" .. file
+            -- SetText on a FontString with no font errors ("Font not set"), so only measure
+            -- once GetFont confirms the file loaded.
+            if pcall(probe.SetFont, probe, path, 12, "") and probe:GetFont() then
+                local ok, w = pcall(function() probe:SetText("SAO 123"); return probe:GetStringWidth() end)
+                if ok and not IsSecret(w) and w and w > 0 then return path end
+            end
         end
+        ns.fontPath = Works("SAOUI.ttf")
+        if ns.fontPath then ns.fontBoldPath = Works("SAOUI-Bold.ttf") end
         probe:Hide()
     end
 
