@@ -4649,7 +4649,8 @@ local function Init()
     -- Player cast bar: our own SAO bar in place of Blizzard's, movable while unlocked.
     if db.playerCast ~= false then
         local ok, err = pcall(function()
-            local W, H = 240, 22 -- tall enough that the 10pt spell name sits inside the bar
+            -- the bar art fills only rows 9-23 of its 32, so 30 px gives ~13 px for the text
+            local W, H = 280, 30
             local pc = CreateFrame("Frame", "SAOFrames_PlayerCast", UIParent)
             pc:SetSize(W + H + 8, H + 4)
             pc:SetFrameStrata("MEDIUM")
@@ -4658,7 +4659,7 @@ local function Init()
             pc.unit, pc.cfg = "player", { key = "playercast" }
             pc.bar = pc -- AddCastBar anchors to f.bar
             AddCastBar(pc, H + 6, -2, W, H) -- icon sits to the left of the bar
-            SetFont(pc.cast.text, 10, true)
+            SetFont(pc.cast.text, 11, true)
             pc.cast.text:SetWidth(W - 8)
             -- Shown only while unlocked: a label so the empty spot can be found and dragged.
             pc.label = pc:CreateFontString(nil, "OVERLAY")

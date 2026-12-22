@@ -22,8 +22,8 @@ local BORDER_R, BORDER_G, BORDER_B = 0.88, 0.92, 0.96
 local WIDTH = 240
 local PAD = 6
 local HEADER_H = 22
-local ROW_H = 24
-local BAR_H = 21 -- tall enough that the 11pt name / numbers sit inside the slanted bar
+local ROW_H = 28
+local BAR_H = 25 -- the bar art fills only rows 9-23 of 32, so 25 px gives ~11 px for the 11pt text
 local RANK_W = 16
 local BUTTON = 16
 local MAX_ROWS = 20
@@ -855,6 +855,7 @@ do
         f.sessionArea = sessionArea
         local sArrow = sessionArea:CreateTexture(nil, "OVERLAY")
         sArrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+        sArrow:SetDesaturated(true) -- (the art is yellow; tint it SAO cyan)
         sArrow:SetSize(10, 10)
         sArrow:SetPoint("RIGHT", sessionArea, "RIGHT", 0, -1)
         sArrow:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B)
@@ -896,6 +897,7 @@ do
         -- dropdown arrow right after the title text (placed in SetHeaderText)
         f.titleArrow = titleBtn:CreateTexture(nil, "OVERLAY")
         f.titleArrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+        f.titleArrow:SetDesaturated(true)
         f.titleArrow:SetSize(10, 10)
         f.titleArrow:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B)
 
