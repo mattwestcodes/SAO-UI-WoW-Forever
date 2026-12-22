@@ -2633,6 +2633,7 @@ AddCastBar = function(f, x, y, w, h)
     border:SetAllPoints()
     border:SetTexture(MEDIA .. "PowerBorder")
     border:SetVertexColor(0.88, 0.92, 0.96, 0.85)
+    cb.border = border
 
     -- Full-width red overlay for the "Interrupted" flash (independent of the bar value).
     cb.flash = cb:CreateTexture(nil, "ARTWORK", nil, 3)
@@ -4703,7 +4704,8 @@ local function Init()
             pc.unit, pc.cfg = "player", { key = "playercast" }
             pc.bar = pc -- AddCastBar anchors to f.bar
             AddCastBar(pc, H + 6, -2, W, H) -- icon sits to the left of the bar
-            SetFont(pc.cast.text, 11, true)
+            SetFont(pc.cast.text, 11) -- normal outline (the thick one looked heavy at this size)
+            pc.cast.border:SetVertexColor(0.88, 0.92, 0.96, 0.45) -- softer frame on the big bar
             pc.cast.text:SetWidth(W - 8)
             -- Shown only while unlocked: a label so the empty spot can be found and dragged.
             pc.label = pc:CreateFontString(nil, "OVERLAY")
