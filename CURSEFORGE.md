@@ -21,3 +21,7 @@
 Fan-made project inspired by *Sword Art Online*. Not affiliated with or endorsed by Kadokawa, Aniplex, Reki Kawahara or Blizzard Entertainment. All trademarks belong to their owners.
 
 **License:** MIT
+
+## Credits
+
+- Flight path times: from [InFlight](https://github.com/LudiusMaximus/InFlight) by TotalPackage, Deranjata and LudiusMaximus, used under the MIT License (notice in `SAOFlightData.lua`).

@@ -1,8 +1,9 @@
 -- SAO Frames: flight timer.
 --
 -- While you're on a flight path, an SAO-styled bar shows where you're headed, the time
--- left and your progress. Each route's time is learned the first time you fly it
--- (that first trip shows the time elapsed instead) and saved per character account.
+-- left and your progress. Route times come from SAOFlightData.lua (InFlight's Classic
+-- Era + WoW Forever times, MIT License); a route missing there is timed on its first
+-- flight and remembered. Your own measured times take priority over the built-in ones.
 -- Movable with the other frames while unlocked (/sao unlock). /sao flight turns it off.
 
 local ADDON, ns = ...
@@ -31,6 +32,36 @@ end
 local function Short(name)
     if type(name) ~= "string" then return nil end
     return (name:match("^([^,]+)") or name)
+end
+
+-- WoW Forever's "Frequent Flier" Legacy perk makes flight paths 20% faster. Stored
+-- times are without it: multiply by this factor for the flight, divide measured times
+-- by it before storing. (Same check Blizzard's micro menu uses for the Legacy tree.)
+local function SpeedFactor()
+    local legacy = Constants and Constants.LegacyConsts
+    if not (legacy and legacy.LEGACY_TREE_ADVENTURE_ID and C_Traits) then return 1 end
+    local ok, factor = pcall(function()
+        local configID = C_Traits.GetConfigIDByTreeID(legacy.LEGACY_TREE_ADVENTURE_ID)
+        local node = configID and C_Traits.GetNodeInfo(configID, 110300) -- Frequent Flier
+        return (node and node.activeRank and node.activeRank > 0) and (1 / 1.2) or 1
+    end)
+    return ok and factor or 1
+end
+
+-- Base (no speed bonus) seconds for a route: your measured time first, then the data.
+local function BaseTime(fromID, toID, fromName, toName)
+    local db = DB()
+    if fromID and toID then
+        local mine = db and db.flightBase and db.flightBase[fromID .. ">" .. toID]
+        if mine then return mine end
+        local faction = UnitFactionGroup("player")
+        local data = ns.FLIGHT_TIMES and ns.FLIGHT_TIMES[faction]
+        local t = data and data[fromID] and data[fromID][toID]
+        if t then return t end
+    end
+    -- (older saves were keyed by name, including the speed bonus)
+    local byName = db and db.flightTimes and fromName and toName and db.flightTimes[fromName .. " > " .. toName]
+    return byName and byName / SpeedFactor() or nil
 end
 
 ---------------------------------------------------------------------------
@@ -178,11 +209,12 @@ end
 
 local function StartFlight()
     if flight or not Enabled() then return end
-    local db = DB()
-    local from, to = pending and pending.from, pending and pending.to
+    local p = pending or {}
     pending = nil
-    local known = db and db.flightTimes and db.flightTimes[RouteKey(from, to)]
-    flight = { from = from, to = to, start = GetTime(), known = known }
+    local base = BaseTime(p.fromID, p.toID, p.from, p.to)
+    local factor = SpeedFactor()
+    flight = { from = p.from, to = p.to, fromID = p.fromID, toID = p.toID, start = GetTime(),
+               factor = factor, known = base and base * factor or nil }
     if not bar then Build() end
     bar:Show()
     Refresh()
@@ -193,12 +225,18 @@ function ns.FlightLanded()
     if not flight then return end
     local db = DB()
     local took = GetTime() - flight.start
-    -- only remember complete, sane trips with a known route
-    if db and flight.from and flight.to and took > 5 and took < 1800 then
-        db.flightTimes = db.flightTimes or {}
-        local key = RouteKey(flight.from, flight.to)
-        local old = db.flightTimes[key]
-        db.flightTimes[key] = old and math.floor((old + took) / 2 + 0.5) or math.floor(took + 0.5)
+    -- only remember complete, sane trips with a known route (base time, no speed bonus)
+    if db and took > 5 and took < 1800 then
+        local base = took / (flight.factor or 1)
+        if flight.fromID and flight.toID then
+            db.flightBase = db.flightBase or {}
+            local key = flight.fromID .. ">" .. flight.toID
+            local old = db.flightBase[key]
+            db.flightBase[key] = math.floor((old and (old + base) / 2 or base) + 0.5)
+        elseif flight.from and flight.to then
+            db.flightTimes = db.flightTimes or {}
+            db.flightTimes[RouteKey(flight.from, flight.to)] = math.floor(took + 0.5)
+        end
     end
     flight = nil
     ticker:Hide()
@@ -222,6 +260,18 @@ local function OnTakeTaxi(index)
     end
     local okD, to = pcall(TaxiNodeName, index)
     pending = { from = from, to = okD and to or nil }
+    -- node IDs (what the flight-time data is keyed by), from the open flight map
+    if C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and GetTaxiMapID then
+        local okM, mapID = pcall(GetTaxiMapID)
+        local okA, nodes = pcall(C_TaxiMap.GetAllTaxiNodes, okM and mapID or nil)
+        if okA and type(nodes) == "table" then
+            local current = Enum and Enum.FlightPathState and Enum.FlightPathState.Current or 0
+            for _, n in ipairs(nodes) do
+                if n.slotIndex == index then pending.toID = n.nodeID end
+                if n.state == current then pending.fromID = n.nodeID end
+            end
+        end
+    end
 end
 if hooksecurefunc and TakeTaxiNode then hooksecurefunc("TakeTaxiNode", OnTakeTaxi) end
 
