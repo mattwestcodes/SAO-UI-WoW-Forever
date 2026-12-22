@@ -2293,7 +2293,13 @@ UpdateThreat = function(f)
     if okE then tgtKnown = Plain(tgtEx) end
     local onYou
     local hasPet = Plain(UnitExists("pet")) == true
-    if pT == true or (pS and pS >= 2) or (pScaled and pScaled >= 100)
+    if not grouped and not hasPet then
+        -- Solo, no pet: you're the only one on its threat list, so it's on you - even
+        -- while it's stunned at the pull (charge, cheap shot...) and the game reports "not
+        -- tanking" or hides the values. Only plain proof it's attacking someone else
+        -- (a guard, another player) says otherwise.
+        onYou = not (pMe == false and tgtKnown == true)
+    elseif pT == true or (pS and pS >= 2) or (pScaled and pScaled >= 100)
         or (pMe == true and (pS == nil or not grouped)) then
         -- (solo, "it targets you" also catches social pulls, which report status 0; in a
         -- group a mob briefly targets whoever it casts at, so the status decides there)
