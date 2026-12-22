@@ -77,6 +77,12 @@ local function IsSecret(v)
     return issecretvalue ~= nil and issecretvalue(v) or false
 end
 
+-- A value if it's readable, else nil (secret values can't be compared or shown as text).
+local function Plain(v)
+    if IsSecret(v) then return nil end
+    return v
+end
+
 local function Abbrev(v)
     local f = ns.Abbrev
     if f then return f(v) end
@@ -193,6 +199,49 @@ local function FetchSession(sessionType, meterType)
     end
     if type(s) ~= "table" then return nil end
     return s
+end
+
+-- A specific past fight (session ID from GetAvailableCombatSessions).
+local function FetchSessionByID(id, meterType)
+    local api = C_DamageMeter
+    local fn = api and api.GetCombatSessionFromID
+    if not fn then return nil end
+    local ok, s = pcall(fn, id, meterType)
+    if not ok then
+        LogOnce("GetCombatSessionFromID", s)
+        return nil
+    end
+    if type(s) ~= "table" then return nil end
+    return s
+end
+
+-- Past fights the game keeps, newest first: { { id, label }, ... } (plain values only).
+local function PastFights()
+    local api = C_DamageMeter
+    local list = {}
+    if not (api and api.GetAvailableCombatSessions) then return list end
+    local ok, sessions = pcall(api.GetAvailableCombatSessions)
+    if not ok or type(sessions) ~= "table" then return list end
+    for i = #sessions, 1, -1 do
+        local s = sessions[i]
+        local id = type(s) == "table" and Plain(s.sessionID or s.combatSessionID or s.id)
+        if type(id) == "number" then
+            local name = Plain(s.name)
+            local label = (type(name) == "string" and name ~= "") and name or ("Fight " .. i)
+            local d = Plain(s.durationSeconds)
+            if type(d) == "number" then
+                d = math.floor(d)
+                label = ("%s  (%d:%02d)"):format(label, math.floor(d / 60), d % 60)
+            end
+            list[#list + 1] = { id = id, label = label }
+            if #list >= 12 then break end
+        end
+    end
+    return list
+end
+
+local function FightID(sessionKey)
+    return type(sessionKey) == "string" and tonumber(sessionKey:match("^id:(%d+)$")) or nil
 end
 
 local function SourcesOf(session)
@@ -324,14 +373,19 @@ end -- row painting
 
 local function SetHeaderText(mode, sessionKey, duration)
     meter.title:SetText(mode.label)
-    local label = sessionKey == "overall" and "OVERALL" or "CURRENT"
+    local label = sessionKey == "overall" and "OVERALL" or FightID(sessionKey) and "PAST FIGHT" or "CURRENT"
     if duration then
         local d = math.floor(duration)
         meter.session:SetFormattedText("%s  %d:%02d", label, math.floor(d / 60), d % 60)
     else
         meter.session:SetText(label)
     end
-    meter.sessionBtn.label:SetText(sessionKey == "overall" and "O" or "C")
+    -- size the fight dropdown to its text and put the title's arrow right after the title
+    if meter.sessionArea then meter.sessionArea:SetWidth(math.ceil(meter.session:GetStringWidth()) + 14) end
+    if meter.titleArrow then
+        meter.titleArrow:ClearAllPoints()
+        meter.titleArrow:SetPoint("LEFT", meter.title, "LEFT", math.ceil(meter.title:GetStringWidth()) + 4, -1)
+    end
 end
 
 -- Window height for a number of rows (it shrinks to fit; at least one row tall).
@@ -369,7 +423,10 @@ local function Update()
         return
     end
 
-    local session = FetchSession(sessionType, meterType)
+    local fightID = FightID(sessionKey)
+    local session
+    if fightID then session = FetchSessionByID(fightID, meterType)
+    else session = FetchSession(sessionType, meterType) end
     SetHeaderText(mode, sessionKey, session and DurationOf(session, sessionType) or nil)
     local sources, n = SourcesOf(session)
     if not sources or n == 0 then
@@ -455,6 +512,41 @@ end
 local function CycleSession()
     mdb.session = mdb.session == "overall" and "current" or "overall"
     SafeUpdate()
+end
+
+-- Dropdown menus (like Blizzard's meter). Falls back to cycling if the menu API is missing.
+local function HasMenus() return MenuUtil and MenuUtil.CreateContextMenu end
+
+local function ModeMenu(owner)
+    if not HasMenus() then CycleMode(1) return end
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        root:CreateTitle("Show")
+        for _, m in ipairs(MODES) do
+            root:CreateRadio(m.name,
+                function() return mdb.mode == m.key end,
+                function() mdb.mode = m.key; SafeUpdate() end)
+        end
+    end)
+end
+
+local function SessionMenu(owner)
+    if not HasMenus() then CycleSession() return end
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        root:CreateTitle("Fight")
+        local function Radio(text, key)
+            root:CreateRadio(text,
+                function() return (mdb.session or "current") == key end,
+                function() mdb.session = key; SafeUpdate() end)
+        end
+        Radio("Current fight", "current")
+        Radio("Overall", "overall")
+        local past = PastFights()
+        if #past > 0 then
+            root:CreateDivider()
+            root:CreateTitle("Past fights")
+            for _, fight in ipairs(past) do Radio(fight.label, "id:" .. fight.id) end
+        end
+    end)
 end
 
 local function DoReset()
@@ -656,11 +748,7 @@ do
     local function TitleClick(_, button)
         -- Ignore the click that ends a drag.
         if meter.dragEnd and GetTime and GetTime() - meter.dragEnd < 0.2 then return end
-        if button == "RightButton" then
-            CycleSession()
-        else
-            CycleMode(IsShiftKeyDown and IsShiftKeyDown() and -1 or 1)
-        end
+        if button == "RightButton" then SessionMenu(meter.sessionArea or meter) else ModeMenu(meter.titleBtn or meter) end
     end
 
     local H = {} -- script handlers, created once
@@ -669,8 +757,8 @@ do
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText("SAO Meter", ACCENT_R, ACCENT_G, ACCENT_B)
-        GameTooltip:AddLine("Left-click: next mode (Shift: previous)", 1, 1, 1)
-        GameTooltip:AddLine("Right-click: current / overall", 1, 1, 1)
+        GameTooltip:AddLine("Click: choose what to show (damage, healing, ...)", 1, 1, 1)
+        GameTooltip:AddLine("Click the fight on the right: current, overall or a past fight", 1, 1, 1)
         local db = GetDB()
         if db and not db.locked then GameTooltip:AddLine("Drag to move", 0.7, 0.7, 0.7) end
         GameTooltip:Show()
@@ -693,7 +781,7 @@ do
     function H.CloseTip() return "Hide the meter. /sao meter shows it again." end
 
     function H.ModeClick(_, button) CycleMode(button == "RightButton" and -1 or 1) end
-    function H.SessionClick() CycleSession() end
+    function H.SessionClick(self) SessionMenu(self) end
     function H.ResetClick() ConfirmReset() end
     function H.CloseClick()
         H.HideTip()
@@ -751,17 +839,34 @@ do
         close:SetPoint("TOPRIGHT", -3, -3)
         local reset = MakeButton(f, "R", "Reset", H.ResetTip, H.ResetClick)
         reset:SetPoint("RIGHT", close, "LEFT", -2, 0)
-        local sessionBtn = MakeButton(f, "C", "Current / Overall", H.SessionTip, H.SessionClick)
-        sessionBtn:SetPoint("RIGHT", reset, "LEFT", -2, 0)
-        f.sessionBtn = sessionBtn
-        local modeBtn = sessionBtn -- (no separate mode button: click the title to change mode)
+        -- Fight dropdown: "CURRENT 0:21 v" - click for current / overall / past fights.
+        local sessionArea = CreateFrame("Button", nil, f)
+        sessionArea:SetPoint("RIGHT", reset, "LEFT", -4, 0)
+        sessionArea:SetHeight(BUTTON)
+        sessionArea:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        sessionArea:SetScript("OnClick", H.SessionClick)
+        sessionArea:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Choose a fight: current, overall or a past one", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        sessionArea:SetScript("OnLeave", H.HideTip)
+        f.sessionArea = sessionArea
+        local sArrow = sessionArea:CreateTexture(nil, "OVERLAY")
+        sArrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+        sArrow:SetSize(10, 10)
+        sArrow:SetPoint("RIGHT", sessionArea, "RIGHT", 0, -1)
+        sArrow:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B)
+        local modeBtn = sessionArea
 
-        f.session = f:CreateFontString(nil, "OVERLAY")
+        f.session = sessionArea:CreateFontString(nil, "OVERLAY")
         Font(f.session, 9)
-        f.session:SetPoint("RIGHT", modeBtn, "LEFT", -5, 0)
+        f.session:SetPoint("RIGHT", sArrow, "LEFT", -2, 1)
         f.session:SetTextColor(0.75, 0.80, 0.86)
         f.session:SetJustifyH("RIGHT")
         f.session:SetWordWrap(false)
+        sessionArea:SetWidth(60)
 
         -- Clickable title: left-click cycles mode, right-click cycles session.
         local titleBtn = CreateFrame("Button", nil, f)
@@ -770,6 +875,7 @@ do
         titleBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         titleBtn:RegisterForDrag("LeftButton")
         titleBtn:SetScript("OnClick", TitleClick)
+        f.titleBtn = titleBtn
         titleBtn:SetScript("OnDragStart", DragStart)
         titleBtn:SetScript("OnDragStop", DragStop)
         titleBtn:SetScript("OnEnter", H.TitleEnter)
@@ -787,6 +893,11 @@ do
         f.title:SetPoint("RIGHT", f.session, "LEFT", -4, 0)
         f.title:SetJustifyH("LEFT")
         f.title:SetWordWrap(false)
+        -- dropdown arrow right after the title text (placed in SetHeaderText)
+        f.titleArrow = titleBtn:CreateTexture(nil, "OVERLAY")
+        f.titleArrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+        f.titleArrow:SetSize(10, 10)
+        f.titleArrow:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B)
 
         -- Rows.
         local barW = WIDTH - 2 * PAD - RANK_W - 2
