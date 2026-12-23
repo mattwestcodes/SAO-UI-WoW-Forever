@@ -6,6 +6,10 @@
 # (Actions > Release > Run workflow) also works.
 # Tags/versions containing "alpha" or "beta" upload as that release type.
 #
+# Project description: CurseForge's API can't edit it, so it lives in CURSEFORGE.md.
+# `python3 tools/make_description.py` puts the newest CHANGELOG.md section's key notes at its
+# top; this job also runs it and shows the ready-to-paste description in the run's Summary.
+#
 # One-time setup: repo secret CF_API_KEY (authors.curseforge.com > settings > API Tokens);
 # the CurseForge project ID is in SAOFrames.toc as "## X-Curse-Project-ID".
 name: Release
@@ -62,3 +66,16 @@ jobs:
         run: |
           curl -sSfL https://raw.githubusercontent.com/BigWigsMods/packager/v2/release.sh -o /tmp/release.sh
           GITHUB_REF="refs/tags/${TAG}" GITHUB_REF_NAME="${TAG}" GITHUB_REF_TYPE=tag bash /tmp/release.sh
+
+      - name: CurseForge description (copy from the run Summary)
+        if: steps.version.outputs.release == 'true'
+        run: |
+          python3 tools/make_description.py
+          {
+            echo "## CurseForge description for ${{ steps.version.outputs.tag }}"
+            echo "CurseForge's API can't update the project description. Paste this into the project's Description:"
+            echo ''
+            echo '````markdown'
+            tail -n +2 CURSEFORGE.md
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
