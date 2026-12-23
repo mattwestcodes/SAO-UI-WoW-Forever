@@ -224,7 +224,12 @@ local function PastFights()
     if not ok or type(sessions) ~= "table" then return list end
     for i = #sessions, 1, -1 do
         local s = sessions[i]
-        local id = type(s) == "table" and Plain(s.sessionID or s.combatSessionID or s.id)
+        local id
+        if type(s) == "table" then -- Plain() each field: a secret must not be truth-tested
+            id = Plain(s.sessionID)
+            if id == nil then id = Plain(s.combatSessionID) end
+            if id == nil then id = Plain(s.id) end
+        end
         if type(id) == "number" then
             local name = Plain(s.name)
             local label = (type(name) == "string" and name ~= "") and name or ("Fight " .. i)
@@ -255,7 +260,7 @@ local function DurationOf(session, sessionType)
     local d = session and session.durationSeconds
     if type(d) == "number" and not IsSecret(d) then return d end
     local api = C_DamageMeter
-    if api and api.GetSessionDurationSeconds then
+    if sessionType ~= nil and api and api.GetSessionDurationSeconds then -- nil: a past fight, no fallback
         local ok, v = pcall(api.GetSessionDurationSeconds, sessionType)
         if ok and not IsSecret(v) and type(v) == "number" then return v end
     end
@@ -384,7 +389,10 @@ local function SetHeaderText(mode, sessionKey, duration)
     if meter.sessionArea then meter.sessionArea:SetWidth(math.ceil(meter.session:GetStringWidth()) + 14) end
     if meter.titleArrow then
         meter.titleArrow:ClearAllPoints()
-        meter.titleArrow:SetPoint("LEFT", meter.title, "LEFT", math.ceil(meter.title:GetStringWidth()) + 4, -1)
+        local tw = meter.title:GetStringWidth()
+        local box = meter.title:GetWidth()
+        if box and box > 0 then tw = math.min(tw, box) end -- truncated title: arrow at the box edge
+        meter.titleArrow:SetPoint("LEFT", meter.title, "LEFT", math.ceil(tw) + 4, -1)
     end
 end
 
@@ -425,9 +433,16 @@ local function Update()
 
     local fightID = FightID(sessionKey)
     local session
-    if fightID then session = FetchSessionByID(fightID, meterType)
-    else session = FetchSession(sessionType, meterType) end
-    SetHeaderText(mode, sessionKey, session and DurationOf(session, sessionType) or nil)
+    if fightID then
+        session = FetchSessionByID(fightID, meterType)
+        if session == nil then
+            -- that fight is gone (reset, or rolled off the game's list): back to the current fight
+            mdb.session, sessionKey, fightID = "current", "current", nil
+            sessionType = SessionTypeOf(sessionKey)
+        end
+    end
+    if not fightID then session = FetchSession(sessionType, meterType) end
+    SetHeaderText(mode, sessionKey, session and DurationOf(session, not fightID and sessionType or nil) or nil)
     local sources, n = SourcesOf(session)
     if not sources or n == 0 then
         ShowNoData("No data")
@@ -560,6 +575,7 @@ local function DoReset()
         return
     end
     local ok, err = pcall(api.ResetAllCombatSessions)
+    if FightID(mdb.session) then mdb.session = "current" end -- past fights are gone after a reset
     if ok then
         Print("meter data reset.")
     else

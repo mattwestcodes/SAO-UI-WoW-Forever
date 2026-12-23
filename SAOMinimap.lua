@@ -130,9 +130,19 @@ local button
 local function PlaceButton()
     local db = DB()
     local angle = math.rad(db and db.minimapAngle or 215)
-    local r = (Minimap:GetWidth() / 2) + 5
+    local w, h = Minimap:GetWidth() / 2 + 5, Minimap:GetHeight() / 2 + 5
+    local x, y = math.cos(angle), math.sin(angle)
+    local okS, shape = pcall(function() return GetMinimapShape and GetMinimapShape() end)
+    if okS and shape and shape ~= "ROUND" then
+        -- square-ish minimaps (ElvUI, SexyMap...): ride the edge instead of a circle inside it
+        local m = math.max(math.abs(x), math.abs(y))
+        if m > 0 then x, y = x / m, y / m end
+        x, y = x * (w - 10), y * (h - 10)
+    else
+        x, y = x * w, y * h
+    end
     button:ClearAllPoints()
-    button:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * r, math.sin(angle) * r)
+    button:SetPoint("CENTER", Minimap, "CENTER", x, y)
 end
 
 local function BuildButton()

@@ -130,6 +130,7 @@ local function SetFont(fs, size, bold)
     local flags = bold and "THICKOUTLINE" or "OUTLINE"
     local sao = bold and (ns.fontBoldPath or ns.fontPath) or ns.fontPath
     fs:SetFont(sao or (bold and BOLD_FONT or FONT), size, flags)
+    if not fs:GetFont() and bold and ns.fontBoldPath and ns.fontPath then fs:SetFont(ns.fontPath, size, flags) end
     if not fs:GetFont() then fs:SetFont(STANDARD_TEXT_FONT, size, flags) end
     fs:SetShadowOffset(bold and 2 or 1, bold and -2 or -1)
     fs:SetShadowColor(0, 0, 0, bold and 1 or 0.8)
@@ -150,11 +151,13 @@ end
 local Abbrev2
 do
     local BP2 = {
-        { breakpoint = 1e9, abbreviation = "B", significandDivisor = 1e7, fractionDivisor = 100 },
-        { breakpoint = 1e6, abbreviation = "M", significandDivisor = 1e4, fractionDivisor = 100 },
-        { breakpoint = 1e3, abbreviation = "K", significandDivisor = 10,  fractionDivisor = 100 },
-        { breakpoint = 1,   abbreviation = "",  significandDivisor = 1,   fractionDivisor = 1 },
+        -- abbreviationIsGlobal = false: use "K"/"M"/"B" as written (else looked up as globals)
+        { breakpoint = 1e9, abbreviation = "B", significandDivisor = 1e7, fractionDivisor = 100, abbreviationIsGlobal = false },
+        { breakpoint = 1e6, abbreviation = "M", significandDivisor = 1e4, fractionDivisor = 100, abbreviationIsGlobal = false },
+        { breakpoint = 1e3, abbreviation = "K", significandDivisor = 10,  fractionDivisor = 100, abbreviationIsGlobal = false },
+        { breakpoint = 1,   abbreviation = "",  significandDivisor = 1,   fractionDivisor = 1,   abbreviationIsGlobal = false },
     }
+    local BP2_OPTS = { breakpointData = BP2 }
     Abbrev2 = function(v)
         if type(v) == "number" and not (issecretvalue and issecretvalue(v)) then
             local a = math.abs(v)
@@ -164,8 +167,8 @@ do
             return ("%d"):format(v)
         end
         if AbbreviateNumbers then
-            local ok, r = pcall(AbbreviateNumbers, v, { breakpointData = BP2 })
-            if ok and r ~= nil then return r end
+            local ok, r = pcall(AbbreviateNumbers, v, BP2_OPTS)
+            if ok and (IsSecret(r) or r ~= nil) then return r end
         end
         return Abbrev(v)
     end
@@ -1499,6 +1502,7 @@ AddRaidMark = function(f, size, point, rel, relPoint, x, y)
     local icon = layer:CreateTexture(nil, "OVERLAY", nil, 7)
     icon:SetSize(size, size)
     icon:SetPoint(point, rel or f, relPoint or point, x or 0, y or 0)
+    icon.home = { point, rel or f, relPoint or point, x or 0, y or 0 }
     icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
     icon:Hide()
     f.raidMark = icon
@@ -1796,6 +1800,11 @@ local function RareDecor(f, kind)
                 f.name:SetPoint(unpack(d.namePoint))
                 if d.nameW then f.name:SetWidth(d.nameW) end
             end
+            if d.movedMark and f.raidMark and f.raidMark.home then
+                f.raidMark:ClearAllPoints()
+                f.raidMark:SetPoint(unpack(f.raidMark.home))
+                d.movedMark = nil
+            end
             d.shown = false
         end
         return
@@ -1852,6 +1861,12 @@ local function RareDecor(f, kind)
         d.tag:SetPoint("RIGHT", f.name, "LEFT", -4, 0)
     else
         d.tag:SetPoint("BOTTOMRIGHT", f.name, "TOPRIGHT", 0, 2)
+        -- target / focus: lift the raid marker above the tag so they don't overlap
+        if f.raidMark and f.raidMark.home and not d.movedMark then
+            f.raidMark:ClearAllPoints()
+            f.raidMark:SetPoint("BOTTOMRIGHT", d.tag, "TOPRIGHT", 0, 2)
+            d.movedMark = true
+        end
     end
     d.left:Show(); d.right:Show(); d.tag:Show()
     d.shown = true
@@ -1934,15 +1949,16 @@ local function RareNotice(u, kind)
 end
 UpdateClassification = function(f, u)
     if not f.eliteEdge then return end
-    local style, rare
-    if db.eliteBorders and (f.kind == "enemy" or f.kind == "tot") and not f.preview
+    local style, rare, unknown
+    if (f.kind == "enemy" or f.kind == "tot") and not f.preview
         and not Plain(UnitIsPlayer(u)) and CanAttack(u) then -- enemies only (not friendly elite guards)
         local ok, cls = pcall(UnitClassification, u)
+        unknown = not ok or IsSecret(cls) -- hidden right now: keep the rare decor as it is
         cls = ok and Plain(cls) or nil
-        style = cls and STYLES[cls]
+        style = db.eliteBorders and cls and STYLES[cls] or nil
         if cls == "rare" or cls == "rareelite" then rare = cls end
         -- Bosses report "elite" with level -1 (skull) on many clients.
-        if cls == "elite" then
+        if cls == "elite" and db.eliteBorders then
             local lv = Plain(UnitLevel(u))
             if lv and lv < 0 then style = STYLES.worldboss end
         end
@@ -1958,7 +1974,7 @@ UpdateClassification = function(f, u)
         f.barBorder:SetVertexColor(0.88, 0.92, 0.96, 0.95)
     end
     f.eliteStyled = style ~= nil
-    if f.kind == "enemy" and f.name and f.bar then
+    if f.kind == "enemy" and f.name and f.bar and not unknown then
         local okD, errD = pcall(RareDecor, f, rare)
         if not okD then LogError("rare decor: " .. tostring(errD)) end
         if rare and f.isPlate and not Plain(UnitIsDeadOrGhost(u)) and f.rareAnnounced ~= u then
@@ -1997,7 +2013,7 @@ local function UpdateFrame(f)
     UpdateAuras(f)
 end
 
-local POWER_EVENTS = { UNIT_POWER_FREQUENT = true, UNIT_MAXPOWER = true, UNIT_DISPLAYPOWER = true }
+local POWER_EVENTS = { UNIT_POWER_FREQUENT = true, UNIT_POWER_UPDATE = true, UNIT_MAXPOWER = true, UNIT_DISPLAYPOWER = true }
 -- (ns.SafeOnEvent, defined after OnEvent, is what the frames register: errors are logged
 -- instead of repeating on every event.)
 
@@ -2320,22 +2336,22 @@ UpdateThreat = function(f)
     local okE, tgtEx = pcall(UnitExists, u .. "target")
     local tgtKnown -- true / false when readable, else nil
     if okE then tgtKnown = Plain(tgtEx) end
-    local onYou
+    local onYou, soloHidden
     local hasPet = Plain(UnitExists("pet")) == true
     if not grouped and not hasPet then
         -- Solo, no pet: you're the only one on its threat list, so it's on you - even
         -- while it's stunned at the pull (charge, cheap shot...) and the game reports "not
         -- tanking" or hides the values. Only plain proof it's attacking someone else
         -- (a guard, another player) says otherwise.
-        onYou = not (pMe == false and tgtKnown == true)
+        if pMe == nil and tgtKnown == true and IsSecret(tgtMe) then
+            onYou, soloHidden = nil, true -- it has a target; whether it's you is hidden
+        else
+            onYou = not (pMe == false and tgtKnown == true)
+        end
     elseif pT == true or (pS and pS >= 2) or (pScaled and pScaled >= 100)
         or (pMe == true and (pS == nil or not grouped)) then
         -- (solo, "it targets you" also catches social pulls, which report status 0; in a
         -- group a mob briefly targets whoever it casts at, so the status decides there)
-        onYou = true
-    elseif tgtKnown == false and not grouped and not hasPet and pS ~= 0 then
-        -- Solo and it has no target (stunned / CC'd at the pull): the game says "not
-        -- tanking", status 1, scaled ~77-91, but you're the one on its list.
         onYou = true
     elseif pS ~= nil then
         onYou = false
@@ -2372,6 +2388,8 @@ UpdateThreat = function(f)
             -- not on you: graded by how close you are to pulling (green / yellow / orange)
             col, why = pScaled and DpsColor(pScaled) or T_GREEN, "safe"
         end
+    elseif soloHidden then
+        b, hasBool = tgtMe, true -- (tanking can read "no" while it's stunned at the pull)
     elseif IsSecret(tanking) then
         b, hasBool = tanking, true
     elseif IsSecret(tgtMe) then
@@ -2687,8 +2705,11 @@ AddCastBar = function(f, x, y, w, h)
         local d = self.dur
         local ok, rem = false, nil
         if d and d.GetRemainingDuration then ok, rem = pcall(d.GetRemainingDuration, d) end
-        if (not ok or rem == nil) and self.endMS then rem, ok = (self.endMS - now) / 1000, true end
-        if not ok or rem == nil then self.timer:SetText("") return end
+        -- rem may be secret: test for nil only once we know it's plain
+        if (not ok or (not IsSecret(rem) and rem == nil)) and self.endMS then
+            rem, ok = (self.endMS - now) / 1000, true
+        end
+        if not ok or (not IsSecret(rem) and rem == nil) then self.timer:SetText("") return end
         if IsSecret(rem) then
             if not pcall(self.timer.SetFormattedText, self.timer, "%.1f", rem) then self.timer:SetText("") end
         else
@@ -2747,6 +2768,7 @@ local function StartCast(f, channel)
     end)
     if timed and showTimer then cb:SetScript("OnUpdate", cb.CastOnUpdate) end
     if not timed then
+        if cb.ClearTimerDuration then pcall(cb.ClearTimerDuration, cb) end -- drop an old cast's timer
         if not IsSecret(startMS) and not IsSecret(endMS) and startMS and endMS then
             cb.plainTiming, cb.startMS, cb.endMS = true, startMS, endMS
             cb:SetScript("OnUpdate", cb.CastOnUpdate)
@@ -2773,6 +2795,7 @@ local function StopCast(f, interrupted)
         cb.plainTiming = false
         cb.interruptedAt = GetTime()
         cb.flash:Show()
+        cb:SetScript("OnUpdate", nil)
         cb.timer:SetText("")
         cb.text:SetText("Interrupted")
         local stamp = cb.interruptedAt
@@ -3159,7 +3182,7 @@ local function InitNameplates()
     ev.cvarsApplied = not InCombatLockdown()
     for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_AURA", "UNIT_NAME_UPDATE",
                          "UNIT_LEVEL", "UNIT_FACTION", "UNIT_THREAT_LIST_UPDATE",
-                         "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }) do
+                         "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }) do -- (plate bars have no text: no FREQUENT)
         ev:RegisterEvent(e)
     end
     for e in pairs(CAST_EVENTS) do pcall(ev.RegisterEvent, ev, e) end
@@ -3175,7 +3198,8 @@ local function InitNameplates()
         elseif event == "UNIT_THREAT_LIST_UPDATE" then
             UpdateThreat(f)
         elseif POWER_EVENTS[event] then
-            UpdatePower(f)
+            -- power bars off and none showing: nothing to update
+            if db.plateMana ~= false or (f.plateManaBar and f.plateManaBar:IsShown()) then UpdatePower(f) end
         else
             UpdatePlate(f)
         end
@@ -3725,7 +3749,10 @@ local function StopDrag(self)
     if not mover then return end
     local g = _G.SAOFrames_SnapGhost
     if g then g:Hide() end
-    if InCombatLockdown() then self.dragging = nil return end
+    if InCombatLockdown() and (not mover.IsProtected or mover:IsProtected()) then
+        self.dragging = nil
+        return
+    end
     mover:StopMovingOrSizing()
     mover:SetUserPlaced(false)
     if db.snap then SnapToGrid(mover) end
@@ -4008,9 +4035,12 @@ local function HandleCommand(msg)
         return
     end
     local cmd, arg = strsplit(" ", strlower(strtrim(msg or "")), 2)
-    if cmd ~= "" and cmd ~= "help" and cmd ~= "debug" and cmd ~= "options" and cmd ~= "config"
-        and cmd ~= "errors" and cmd ~= "meter" and cmd ~= "meterdebug" and cmd ~= "social"
-        and InCombatLockdown() then
+    -- commands that touch no protected frames work in combat too
+    local combatOK = { [""] = true, help = true, debug = true, options = true, config = true,
+        errors = true, meter = true, meterdebug = true, social = true, changelog = true, news = true,
+        minimap = true, casttime = true, rarenotice = true, raresound = true, flight = true,
+        mouse = true, clicks = true, blockers = true } -- "blockers fix" is refused in combat below
+    if not combatOK[cmd] and InCombatLockdown() then
         Print("can't change frames in combat.")
         return
     end
@@ -4512,8 +4542,9 @@ local function Init()
     -- Optional bold weight: Fonts\SAOUI-Bold.ttf, used for bold text when present.
     ns.fontPath, ns.fontBoldPath = nil, nil
     if db.saoFont then
-        local probe = UIParent:CreateFontString(nil, "OVERLAY")
         local function Works(file)
+            local probe = UIParent:CreateFontString(nil, "OVERLAY")
+            probe:Hide()
             local path = "Interface\\AddOns\\" .. ADDON .. "\\Fonts\\" .. file
             -- SetText on a FontString with no font errors ("Font not set"), so only measure
             -- once GetFont confirms the file loaded.
@@ -4524,7 +4555,6 @@ local function Init()
         end
         ns.fontPath = Works("SAOUI.ttf")
         if ns.fontPath then ns.fontBoldPath = Works("SAOUI-Bold.ttf") end
-        probe:Hide()
     end
     if db.fontReport then
         db.fontReport = nil
@@ -4601,6 +4631,7 @@ local function Init()
                     cb.plainTiming = false
                     cb:SetScript("OnUpdate", nil)
                     cb.flash:Hide()
+                    if cb.ClearTimerDuration then pcall(cb.ClearTimerDuration, cb) end
                     cb:SetMinMaxValues(0, 1); cb:SetValue(0.6)
                     cb:SetStatusBarColor(1, 0.75, 0.1) -- cast-bar gold
                     cb.text:SetText("Drag to move")
@@ -4685,6 +4716,7 @@ local function Init()
             if not db.locked then
                 for _, fr in pairs(frames) do if fr.dragging then StopDrag(fr) end end
                 if raidAnchor.dragging then StopDrag(raidAnchor) end
+                if ns.playerCastFrame and ns.playerCastFrame.dragging then StopDrag(ns.playerCastFrame) end
                 db.locked = true
                 ApplyLock()
                 Print("frames locked for combat.")

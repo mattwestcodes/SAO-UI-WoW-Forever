@@ -1,6 +1,6 @@
 -- Generated from CHANGELOG.md by tools/make_changelog.py - do not edit by hand.
 local _, ns = ...
-ns.CHANGELOG_TEXT = [[
+ns.CHANGELOG_TEXT = [=[
 |cff66d9ffv1.6.3|r
 |cffffffffFIXES|r
   • |cffffffffFixed: invisible boxes building up on screen and blocking clicks.|r Over a play session, nameplate buff/debuff rows could be left behind when their nameplate went away, staying invisible but still catching clicks, until large parts of the screen couldn't be clicked without a /reload. They now always disappear with their nameplate and never take mouse clicks.
@@ -45,4 +45,4 @@ ns.CHANGELOG_TEXT = [[
 
 |cff66d9ffv1.4.0|r
   • SAO chat skin, social ring menu, need/greed/pass roll dialogs, raid markers, ready checks.
-]]
+]=]

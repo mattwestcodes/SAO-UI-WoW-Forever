@@ -177,7 +177,7 @@ local function Refresh()
         else
             bar.sb:SetValue(0)
             bar.time:SetText(Clock(elapsed))
-            bar.state:SetText("first flight - learning route")
+            bar.state:SetText((flight.fromID or flight.from) and "first flight - learning route" or "in flight")
         end
     elseif preview then
         bar.dest:SetText("|cff66d9ffFLIGHT|r  Destination")
@@ -207,13 +207,16 @@ local function Enabled()
     return db and db.flightTimer ~= false
 end
 
-local function StartFlight()
+local function StartFlight(t0)
     if flight or not Enabled() then return end
     local p = pending or {}
+    -- a pick at the flight master that never took off (combat, gold, error) must not be
+    -- reused for a later gossip/quest flight that skips TakeTaxiNode
+    if not p.t or GetTime() - p.t > 10 then p = {} end
     pending = nil
     local base = BaseTime(p.fromID, p.toID, p.from, p.to)
     local factor = SpeedFactor()
-    flight = { from = p.from, to = p.to, fromID = p.fromID, toID = p.toID, start = GetTime(),
+    flight = { from = p.from, to = p.to, fromID = p.fromID, toID = p.toID, start = t0 or GetTime(),
                factor = factor, known = base and base * factor or nil }
     if not bar then Build() end
     bar:Show()
@@ -226,7 +229,12 @@ function ns.FlightLanded()
     local db = DB()
     local took = GetTime() - flight.start
     -- only remember complete, sane trips with a known route (base time, no speed bonus)
-    if db and took > 5 and took < 1800 then
+    local sane = took > 5 and took < 1800 and not flight.noRecord
+    if sane and flight.known and flight.known > 0 then
+        local r = took / flight.known -- far off the expected time: interrupted or wrong route
+        sane = r > 0.8 and r < 1.5
+    end
+    if db and sane then
         local base = took / (flight.factor or 1)
         if flight.fromID and flight.toID then
             db.flightBase = db.flightBase or {}
@@ -259,7 +267,7 @@ local function OnTakeTaxi(index)
         end
     end
     local okD, to = pcall(TaxiNodeName, index)
-    pending = { from = from, to = okD and to or nil }
+    pending = { from = from, to = okD and to or nil, t = GetTime() }
     -- node IDs (what the flight-time data is keyed by), from the open flight map
     if C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and GetTaxiMapID then
         local okM, mapID = pcall(GetTaxiMapID)
@@ -274,6 +282,10 @@ local function OnTakeTaxi(index)
     end
 end
 if hooksecurefunc and TakeTaxiNode then hooksecurefunc("TakeTaxiNode", OnTakeTaxi) end
+-- "Request early landing" ends the trip at the next stop: don't learn that as the full route.
+if hooksecurefunc and TaxiRequestEarlyLanding then
+    hooksecurefunc("TaxiRequestEarlyLanding", function() if flight then flight.noRecord = true end end)
+end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_CONTROL_LOST")
@@ -282,8 +294,16 @@ ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:SetScript("OnEvent", function(_, event)
     local ok, err = pcall(function()
         if event == "PLAYER_CONTROL_LOST" then
-            -- the taxi flag can lag a moment behind losing control
-            C_Timer.After(0.3, function() if UnitOnTaxi("player") then StartFlight() end end)
+            -- the taxi flag can lag behind losing control: keep checking for ~2 s, and time
+            -- the flight from the moment control was lost
+            local t0, tries = GetTime(), 0
+            local function check()
+                if flight then return end
+                if UnitOnTaxi("player") then StartFlight(t0) return end
+                tries = tries + 1
+                if tries < 10 then C_Timer.After(0.2, check) end
+            end
+            C_Timer.After(0.1, check)
         elseif event == "PLAYER_CONTROL_GAINED" then
             if flight then ns.FlightLanded() end
         elseif event == "PLAYER_ENTERING_WORLD" then

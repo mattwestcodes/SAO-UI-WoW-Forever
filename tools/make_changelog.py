@@ -4,7 +4,11 @@
 Run from the repo root after editing CHANGELOG.md:  python3 tools/make_changelog.py
 Keeps the newest MAX_VERSIONS versions. Markdown is converted to WoW color codes.
 """
+import os
 import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MAX_VERSIONS = 8
 ACCENT = "ff66d9ff"   # version headers
@@ -45,19 +49,23 @@ def convert(md):
     return "\n".join(out)
 
 def lua_long_string(s):
-    level = 0
+    # level 1+ always: Lua 5.1 rejects a "[[" inside a level-0 [[ ]] string
+    level = 1
     while ("]" + "=" * level + "]") in s:
         level += 1
     eq = "=" * level
     return "[" + eq + "[\n" + s + "\n]" + eq + "]"
 
 def main():
-    md = open("CHANGELOG.md", encoding="utf-8").read()
+    if len(sys.argv) > 1:
+        print(__doc__.strip())
+        sys.exit(0 if sys.argv[1] in ("-h", "--help") else 2)
+    md = open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()
     text = convert(md)
     lua = ("-- Generated from CHANGELOG.md by tools/make_changelog.py - do not edit by hand.\n"
            "local _, ns = ...\n"
            "ns.CHANGELOG_TEXT = " + lua_long_string(text) + "\n")
-    open("SAOChangelog.lua", "w", encoding="utf-8").write(lua)
+    open(os.path.join(ROOT, "SAOChangelog.lua"), "w", encoding="utf-8", newline="\n").write(lua)
     print("SAOChangelog.lua: %d lines" % (text.count("\n") + 1))
 
 if __name__ == "__main__":
