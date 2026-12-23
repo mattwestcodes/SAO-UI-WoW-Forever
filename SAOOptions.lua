@@ -502,6 +502,8 @@ local function BuildUnitFrames(p)
         Saved("raidPowerAll"), Cmd("raidpower"))
 
     Header(p, "Cast bar")
+    Toggle(p, "Seconds left on cast bars", "Small countdown on the right of every cast bar",
+        Saved("castTimer", true), Cmd("casttime"))
     Toggle(p, "SAO player cast bar (instead of Blizzard's)", "Movable SAO cast bar replaces Blizzard's. Reloads the UI",
         Saved("playerCast", true), function()
             if StaticPopupDialogs and StaticPopupDialogs["SAOFRAMES_OPT_CASTBAR"] then

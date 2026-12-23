@@ -2650,15 +2650,50 @@ AddCastBar = function(f, x, y, w, h)
     cb.text = cb:CreateFontString(nil, "OVERLAY")
     SetFont(cb.text, 8, true)
     cb.text:SetPoint("CENTER", cb, "CENTER", 0, 0)
-    cb.text:SetWidth(w - 6)
     cb.text:SetWordWrap(false)
 
-    -- Plain timings are driven here; secret timings use the client's own timer.
-    cb.CastOnUpdate = function(self)
-        if not self.plainTiming then self:SetScript("OnUpdate", nil) return end
+    -- Seconds left, on the right end of the bar; the spell name stays centred and
+    -- narrows by the same amount on both sides so it never runs under the counter.
+    cb.timer = cb:CreateFontString(nil, "OVERLAY")
+    SetFont(cb.timer, h >= 20 and 11 or h >= 12 and 8 or 7, true)
+    cb.timer:SetPoint("RIGHT", cb, "RIGHT", h >= 20 and -8 or -3, 0)
+    cb.timer:SetJustifyH("RIGHT")
+    cb.timerW = h >= 20 and 34 or 20
+    cb.SetNameWidth = function(self, width)
+        self.nameW = width
+        self.text:SetWidth(math.max(20, width - (self.timer:IsShown() and 2 * self.timerW or 0)))
+    end
+    cb:SetNameWidth(w - 6)
+
+    -- Plain timings drive the bar here; secret timings use the client's own timer.
+    -- The counter is refreshed ~20 times a second either way.
+    cb.CastOnUpdate = function(self, elapsed)
         local now = GetTime() * 1000
-        if now >= self.endMS then self.plainTiming = false; self:SetScript("OnUpdate", nil); self:Hide() return end
-        self:SetValue(self.channel and (self.endMS - now) or (now - self.startMS))
+        if self.plainTiming then
+            if now >= self.endMS then self.plainTiming = false; self:SetScript("OnUpdate", nil); self:Hide() return end
+            self:SetValue(self.channel and (self.endMS - now) or (now - self.startMS))
+        end
+        if not self.timer:IsShown() then
+            if not self.plainTiming then self:SetScript("OnUpdate", nil) end
+            return
+        end
+        self.tAcc = (self.tAcc or 0) + (elapsed or 0)
+        if self.tAcc < 0.05 then return end
+        self.tAcc = 0
+        if self.plainTiming then
+            self.timer:SetFormattedText("%.1f", math.max(0, (self.endMS - now) / 1000))
+            return
+        end
+        local d = self.dur
+        local ok, rem = false, nil
+        if d and d.GetRemainingDuration then ok, rem = pcall(d.GetRemainingDuration, d) end
+        if (not ok or rem == nil) and self.endMS then rem, ok = (self.endMS - now) / 1000, true end
+        if not ok or rem == nil then self.timer:SetText("") return end
+        if IsSecret(rem) then
+            if not pcall(self.timer.SetFormattedText, self.timer, "%.1f", rem) then self.timer:SetText("") end
+        else
+            self.timer:SetFormattedText("%.1f", math.max(0, rem))
+        end
     end
     cb:Hide()
     f.cast = cb
@@ -2694,15 +2729,23 @@ local function StartCast(f, channel)
     SetCastColor(cb, notInt)
 
     cb.flash:Hide()
-    cb.plainTiming = false
+    cb.plainTiming, cb.dur, cb.tAcc = false, nil, 1
+    cb.endMS = (not IsSecret(endMS)) and endMS or nil -- counter fallback if the duration object can't say
     cb:SetScript("OnUpdate", nil)
+    local showTimer = db.castTimer ~= false
+    cb.timer:SetText("")
+    cb.timer:SetShown(showTimer)
+    cb:SetNameWidth(cb.nameW)
     local durFn = channel and UnitChannelDuration or UnitCastingDuration
     local SB = Enum and Enum.StatusBarTimerDirection
     local timed = durFn and cb.SetTimerDuration and pcall(function()
         local dir = SB and (channel and SB.RemainingTime or SB.ElapsedTime)
         local interp = Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.Immediate
-        cb:SetTimerDuration(durFn(u), interp, dir)
+        local d = durFn(u)
+        cb:SetTimerDuration(d, interp, dir)
+        cb.dur = d
     end)
+    if timed and showTimer then cb:SetScript("OnUpdate", cb.CastOnUpdate) end
     if not timed then
         if not IsSecret(startMS) and not IsSecret(endMS) and startMS and endMS then
             cb.plainTiming, cb.startMS, cb.endMS = true, startMS, endMS
@@ -2723,6 +2766,7 @@ local function StopCast(f, interrupted)
         cb.plainTiming = false
         cb.interruptedAt = GetTime()
         cb.flash:Show()
+        cb.timer:SetText("")
         cb.text:SetText("Interrupted")
         local stamp = cb.interruptedAt
         C_Timer.After(0.6, function() if cb.interruptedAt == stamp then cb:Hide() end end)
@@ -3854,6 +3898,7 @@ local function Help()
     print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
     print("  /sao rarenotice  - \"Rare enemy detected\" notice when a rare appears (now " .. (db.rareNotice ~= false and "on" or "off") .. ")")
     print("  /sao raresound   - chime with the rare notice (now " .. (db.rareSound ~= false and "on" or "off") .. ")")
+    print("  /sao casttime    - seconds-left counter on cast bars (now " .. (db.castTimer ~= false and "on" or "off") .. ")")
     print("  /sao castbar     - SAO player cast bar instead of Blizzard's (now " .. (db.playerCast ~= false and "on" or "off") .. ", needs /reload)")
     print("  /sao hplag       - measure the delay from a hit to the target's new health (20 s)")
     print("  /sao platemana   - slim power bar (mana/rage/energy) under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
@@ -4233,6 +4278,9 @@ local function HandleCommand(msg)
     elseif cmd == "raresound" then
         db.rareSound = db.rareSound == false
         Print("rare notice chime " .. (db.rareSound and "on." or "off."))
+    elseif cmd == "casttime" then
+        db.castTimer = db.castTimer == false
+        Print("cast bar seconds counter " .. (db.castTimer and "on." or "off."))
     elseif cmd == "castbar" then
         db.playerCast = db.playerCast == false
         Print("SAO player cast bar " .. (db.playerCast and "on" or "off") .. " - /reload to apply.")
@@ -4511,7 +4559,7 @@ local function Init()
             AddCastBar(pc, H + 6, -2, W, H) -- icon sits to the left of the bar
             SetFont(pc.cast.text, 11) -- normal outline (the thick one looked heavy at this size)
             pc.cast.border:SetVertexColor(0.88, 0.92, 0.96, 0.45) -- softer frame on the big bar
-            pc.cast.text:SetWidth(W - 8)
+            pc.cast:SetNameWidth(W - 8)
             -- Shown only while unlocked: a label so the empty spot can be found and dragged.
             pc.label = pc:CreateFontString(nil, "OVERLAY")
             SetFont(pc.label, 10, true)
@@ -4549,6 +4597,9 @@ local function Init()
                     cb:SetMinMaxValues(0, 1); cb:SetValue(0.6)
                     cb:SetStatusBarColor(1, 0.75, 0.1) -- cast-bar gold
                     cb.text:SetText("Drag to move")
+                    cb.timer:SetShown(db.castTimer ~= false)
+                    cb.timer:SetText("1.5")
+                    cb:SetNameWidth(cb.nameW)
                     cb.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
                     cb:Show()
                 end
