@@ -2762,6 +2762,13 @@ end
 local function StopCast(f, interrupted)
     local cb = f.cast
     if not cb or not cb:IsShown() then return end
+    -- STOP / FAILED / INTERRUPTED also fire for a *different* spell (pressing a key mid-cast
+    -- queues it and it "fails"), so only end the bar if this unit really stopped casting.
+    if f.unit then
+        local infoFn = cb.channel and UnitChannelInfo or UnitCastingInfo
+        local ok, still = pcall(infoFn, f.unit)
+        if ok and not IsSecret(still) and still ~= nil then return end
+    end
     if interrupted then
         cb.plainTiming = false
         cb.interruptedAt = GetTime()
