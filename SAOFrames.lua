@@ -1225,8 +1225,17 @@ UpdateAuraContainers = function(f)
         -- Role rows (nameplates): friendly rows only for friends, enemy rows only for enemies.
         if h.role and u then
             local wanted = (h.role == "friendly") == friendly
+            -- Plate rows sit on UIParent: never show one for a plate that isn't on screen
+            -- (otherwise it fights the QuarterTick sweep that hides orphaned rows).
+            if wanted and f.isPlate then
+                local okV, vis = pcall(f.IsVisible, f)
+                if not okV or IsSecret(vis) or not vis then wanted = false end
+            end
             if not wanted then hu = nil end
             h:SetShown(wanted)
+        elseif h.role and f.isPlate then
+            local okV, vis = pcall(f.IsVisible, f)
+            if not okV or IsSecret(vis) or not vis then h:Hide() end
         end
         if h.kind == "debuffs" then
             filter = u and DebuffFilter(f, u) or h.filter
@@ -2608,6 +2617,7 @@ local function CreateUnitFrame(cfg, parent)
     f:HookScript("OnShow", UpdateFrame)
 
     frames[cfg.key] = f
+    if cfg.party and ns.ApplyPartyHitRects then ns.ApplyPartyHitRects() end
     return f
 end
 
@@ -3762,6 +3772,28 @@ local function StopDrag(self)
 end
 
 ns.PLAYER_CAST_POINT = { "BOTTOM", "BOTTOM", 0, 210, ui = true }
+-- Party hit boxes: with the background panel off, most of each 436x62 button is see-through,
+-- so shrink the clickable part to the name + health bar + power bar band (frame units):
+--   left   = the name column's left edge: it ends 23 px before the bar (role icon) and is BAR_X-35 wide -> 12
+--   right  = past the class chip (bar end - 3 + 24 px) -> PANEL_W - 405 = 31 (ready-check icon isn't clickable)
+--   top    = 2 px above the bar (BAR_Y = -8) -> 6
+--   bottom = the bar's / power bar's bottom edge (8 + 36 = 44) -> 62 - 44 = 18 (the "LV" text line is left out)
+-- Panel on: the whole box is visible, so it all stays clickable. Secure buttons: out of combat only.
+function ns.ApplyPartyHitRects()
+    if InCombatLockdown() then ns.hitRectsPending = true return end
+    ns.hitRectsPending = nil
+    local l = (BAR_X - 23) - (BAR_X - 35)
+    local r = PANEL_W - (BAR_X + BAR_W - 3 + 24)
+    local t, b = -BAR_Y - 2, PANEL_H - (-BAR_Y + BAR_H)
+    for i = 1, 4 do
+        local f = frames["party" .. i]
+        if f then
+            if db.background then pcall(f.SetHitRectInsets, f, 0, 0, 0, 0)
+            else pcall(f.SetHitRectInsets, f, l, r, t, b) end
+        end
+    end
+end
+
 local function Layout()
     if ns.playerCastFrame then
         ns.playerCastFrame:SetScale(db.scale)
@@ -3794,6 +3826,7 @@ local function Layout()
             ApplyPoint(f, cfg.key, cfg.point)
         end
     end
+    ns.ApplyPartyHitRects()
 end
 
 -- Unlocked = show target/party (player data stands in) and the raid placeholder.
@@ -3801,6 +3834,7 @@ local function ApplyBackground()
     for _, f in pairs(frames) do
         for _, t in ipairs(f.panel) do t:SetShown(db.background) end
     end
+    ns.ApplyPartyHitRects()
 end
 
 local function ApplyLock()
@@ -3925,7 +3959,8 @@ local function Help()
     print("  /sao dungeonplates - dungeon friendly plates: class colours, no realm names (now " .. (db.dungeonFriendlyStyle ~= false and "on" or "off") .. ")")
     print("  /sao clickthrough - friendly nameplates ignore clicks (now " .. (db.friendlyClickThrough ~= false and "on" or "off") .. ")")
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
-    print("  /sao clicks      - what each of your last right-clicks landed on")
+    print("  /sao under       - everything under the cursor: focus, clickable frames, nameplate hit box")
+    print("  /sao clicks      - what each of your last clicks landed on")
     print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
     print("  /sao changelog   - what's new in this version")
     print("  /sao flight      - timer bar while on a flight path (now " .. (db.flightTimer ~= false and "on" or "off") .. ")")
@@ -4039,7 +4074,7 @@ local function HandleCommand(msg)
     local combatOK = { [""] = true, help = true, debug = true, options = true, config = true,
         errors = true, meter = true, meterdebug = true, social = true, changelog = true, news = true,
         minimap = true, casttime = true, rarenotice = true, raresound = true, flight = true,
-        mouse = true, clicks = true, blockers = true } -- "blockers fix" is refused in combat below
+        mouse = true, clicks = true, blockers = true, under = true } -- "blockers fix" is refused in combat below
     if not combatOK[cmd] and InCombatLockdown() then
         Print("can't change frames in combat.")
         return
@@ -4231,24 +4266,26 @@ local function HandleCommand(msg)
             .. (db.nameplates and "" or " Applies once SAO nameplates are turned on."))
     elseif cmd == "mouse" then
         -- What is under the cursor right now (for "my click didn't go through").
-        local foci = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
+        local foci = ns.MouseFoci()
         if #foci == 0 then Print("nothing under the cursor (the game world).") end
         for _, fr in ipairs(foci) do Print("under cursor: " .. tostring(ns.FrameLabel(fr))) end
     elseif cmd == "blockers" then
         local fix = arg == "fix"
         if fix and InCombatLockdown() then Print("can't change frames in combat; try again after.") return end
         local total, fixed, groups, order = ns.ScanBlockers(fix)
-        if total == 0 then Print("no invisible click-catching frames found.") return end
-        Print(total .. " invisible frame(s) catching clicks" .. (fix and (" - mouse turned off on " .. fixed .. ".") or ":"))
+        if total == 0 then Print("no invisible or empty click-catching frames found.") return end
+        Print(total .. " invisible/empty frame(s) catching clicks" .. (fix and (" - mouse turned off on " .. fixed .. ".") or ":"))
         for i, label in ipairs(order) do
             if i > 8 then print("   ...and " .. (#order - 8) .. " more kinds") break end
             print("   " .. groups[label] .. "x  " .. label)
         end
-        if not fix then Print("type /sao blockers fix to make them click-through until /reload.") end
+        if not fix then Print("type /sao blockers fix to make the invisible ones (and empty SAO ones) click-through until /reload. /sao under shows what's at the cursor.") end
+    elseif cmd == "under" then
+        ns.ReportUnder()
     elseif cmd == "clicks" then
         local log = ns.clickLog or {}
-        if #log == 0 then Print("no right-clicks recorded yet this session.") end
-        Print("last right-clicks (newest first; \"game world\" = the click reached the world):")
+        if #log == 0 then Print("no clicks recorded yet this session.") end
+        Print("last clicks (newest first; L/R = button; \"game world\" = the click reached the world):")
         for i, line in ipairs(log) do
             if i > 6 then break end
             print("   " .. line)
@@ -4417,10 +4454,11 @@ local function HandleCommand(msg)
     end
 end
 
--- Click logger: every right-click remembers what was under the cursor, so a click
+-- Click logger: every click remembers what was under the cursor, so a click
 -- that "didn't work" can be traced to the frame that caught it (/sao clicks).
 do
     function ns.FrameLabel(fr)
+        if not fr then return "nothing" end
         if fr == WorldFrame then return "game world" end
         local okF, forb = pcall(fr.IsForbidden, fr)
         if okF and forb then return "a locked game frame (nameplate or Blizzard UI)" end
@@ -4434,35 +4472,220 @@ do
         end
         return "unnamed frame" .. (type(pn) == "string" and pn ~= "" and (" inside " .. pn) or "")
     end
-    -- Invisible click-catchers: frames that are shown and take clicks but can't be seen
-    -- (effective alpha ~0). /sao blockers lists them; /sao blockers fix turns their mouse off.
+    -- Frames under the cursor. GetMouseFoci (retail) or the old single GetMouseFocus;
+    -- never a list holding false/nil (that broke FrameLabel).
+    function ns.MouseFoci()
+        if GetMouseFoci then
+            local ok, t = pcall(GetMouseFoci)
+            if ok and type(t) == "table" then return t end
+        end
+        if GetMouseFocus then
+            local ok, f = pcall(GetMouseFocus)
+            if ok and f then return { f } end
+        end
+        return {}
+    end
+    function ns.FrameIsOurs(fr)
+        local cur = fr
+        for _ = 1, 8 do
+            if not cur then return false end
+            local okN, nm = pcall(cur.GetName, cur)
+            if okN and type(nm) == "string" and not IsSecret(nm) and nm:find("^SAOFrames") then return true end
+            local okP, p = pcall(cur.GetParent, cur)
+            if not okP then return false end
+            cur = p
+        end
+        return false
+    end
+    -- Does the frame draw anything itself? (a shown region, alpha > 0.03, with a texture,
+    -- atlas or text). Secret answers count as visible. Our own frames use plain color
+    -- textures (no file), so any shown texture of ours counts.
+    ns.DRAWING_TYPES = { EditBox = true, Model = true, PlayerModel = true, DressUpModel = true,
+        ModelScene = true, Cooldown = true, SimpleHTML = true, MessageFrame = true,
+        ScrollingMessageFrame = true, Minimap = true, Browser = true, MovieFrame = true }
+    do
+        local function OwnContent(fr, ours)
+            local okR, regions = pcall(function() return { fr:GetRegions() } end)
+            if not okR then return true end
+            for _, r in ipairs(regions) do
+                local okS, shown = pcall(r.IsShown, r)
+                if not okS or IsSecret(shown) then return true end
+                if shown then
+                    local okA, a = pcall(r.GetAlpha, r)
+                    if not okA or IsSecret(a) or a > 0.03 then
+                        local okT, ot = pcall(r.GetObjectType, r)
+                        if okT and ot == "FontString" then
+                            local okX, txt = pcall(r.GetText, r)
+                            if not okX or IsSecret(txt) or (txt and txt ~= "") then return true end
+                        elseif okT and ot == "Texture" then
+                            if ours then return true end
+                            local okTx, tex = pcall(r.GetTexture, r)
+                            if not okTx or IsSecret(tex) or tex then return true end
+                            local okAt, atlas = pcall(r.GetAtlas, r)
+                            if okAt and (IsSecret(atlas) or (atlas and atlas ~= "")) then return true end
+                        end
+                    end
+                end
+            end
+            return false
+        end
+        -- Own content, or content in any shown child down to `depth` levels.
+        function ns.FrameHasContent(fr, depth, ours)
+            if OwnContent(fr, ours) then return true end
+            -- widgets that draw without plain regions (edit boxes, models, cooldown swipes ...)
+            local okO, ot = pcall(fr.GetObjectType, fr)
+            if not okO or ns.DRAWING_TYPES[ot] then return true end
+            if depth <= 0 then return false end
+            local okC, kids = pcall(function() return { fr:GetChildren() } end)
+            if not okC then return true end
+            for _, c in ipairs(kids) do
+                local okF, forb = pcall(c.IsForbidden, c)
+                if not okF or forb then return true end -- can't look inside: assume it draws
+                local okS, shown = pcall(c.IsShown, c)
+                if not okS or IsSecret(shown) then return true end
+                if shown then
+                    local okA, a = pcall(c.GetAlpha, c)
+                    if (not okA or IsSecret(a) or a > 0.03) and ns.FrameHasContent(c, depth - 1, ours) then return true end
+                end
+            end
+            return false
+        end
+    end -- content helpers
+    ns.STRATA_ORDER = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6,
+        FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+    function ns.FrameShortName(fr)
+        local okN, nm = pcall(fr.GetName, fr)
+        if okN and type(nm) == "string" and not IsSecret(nm) and nm ~= "" then return nm end
+        local okD, d = pcall(fr.GetDebugName, fr)
+        if okD and type(d) == "string" and not IsSecret(d) and d ~= "" then return d end
+        return "?"
+    end
+    -- One compact line about a frame (for /sao under).
+    function ns.DescribeFrame(fr)
+        if not fr then return "nothing" end
+        if fr == WorldFrame then return "game world (WorldFrame)" end
+        local okF, forb = pcall(fr.IsForbidden, fr)
+        if not okF or forb then return "a locked game frame (forbidden - can't look inside)" end
+        local parts = { ns.FrameLabel(fr) }
+        local cur = fr
+        for _ = 1, 5 do
+            local okP, p = pcall(cur.GetParent, cur)
+            if not okP or not p or p == UIParent then break end
+            local okPF, pf = pcall(p.IsForbidden, p)
+            if not okPF or pf then parts[#parts + 1] = "<forbidden>" break end
+            parts[#parts + 1] = ns.FrameShortName(p)
+            cur = p
+        end
+        local line = table.concat(parts, " < ")
+        local function Get(m, ...)
+            if not fr[m] then return nil end
+            local ok, a, b = pcall(fr[m], fr, ...)
+            if not ok then return "?" end
+            return a, b
+        end
+        local w, h = Get("GetSize")
+        local click
+        if fr.IsMouseClickEnabled then click = Get("IsMouseClickEnabled") else click = Get("IsMouseEnabled") end
+        local motion
+        if fr.IsMouseMotionEnabled then motion = Get("IsMouseMotionEnabled") else motion = Get("IsMouseEnabled") end
+        local a = Get("GetEffectiveAlpha")
+        local function F(v) if IsSecret(v) or v == "?" then return "?" end return v and "y" or "n" end
+        local function N(v, fmt) if IsSecret(v) or type(v) ~= "number" then return "?" end return string.format(fmt, v) end
+        local okC, content = pcall(ns.FrameHasContent, fr, 0, ns.FrameIsOurs(fr))
+        local strata = Get("GetFrameStrata")
+        strata = (IsSecret(strata) or type(strata) ~= "string") and "?" or strata
+        return string.format("%s | %s:%s a=%s %sx%s click=%s motion=%s prot=%s content=%s",
+            line, strata, N(Get("GetFrameLevel"), "%d"), N(a, "%.2f"), N(w, "%d"), N(h, "%d"),
+            F(click), F(motion), F(Get("IsProtected")), (not okC or content) and "yes" or "NO")
+    end
+    -- Everything clickable under the cursor, topmost first (strata, then level).
+    function ns.FramesUnderCursor(limit)
+        local list = {}
+        local fr = EnumerateFrames and EnumerateFrames()
+        local guard = 0
+        while fr and guard < 200000 do
+            guard = guard + 1
+            local ok, hit, s, l = pcall(function()
+                if fr == WorldFrame or fr == UIParent or fr:IsForbidden() or not fr:IsVisible() then return false end
+                local click
+                if fr.IsMouseClickEnabled then click = fr:IsMouseClickEnabled() else click = fr:IsMouseEnabled() end
+                if IsSecret(click) or not click then return false end
+                local okO, over = pcall(fr.IsMouseOver, fr)
+                if not okO or IsSecret(over) or not over then return false end
+                local st, lv = fr:GetFrameStrata(), fr:GetFrameLevel()
+                return true, IsSecret(st) and 0 or ns.STRATA_ORDER[st] or 0, IsSecret(lv) and 0 or lv or 0
+            end)
+            if ok and hit then list[#list + 1] = { fr = fr, s = s, l = l } end
+            local okN, nxt = pcall(EnumerateFrames, fr)
+            fr = okN and nxt or nil
+        end
+        table.sort(list, function(x, y) if x.s ~= y.s then return x.s > y.s end return x.l > y.l end)
+        local out = {}
+        for i = 1, math.min(limit or 10, #list) do out[i] = list[i].fr end
+        return out, #list
+    end
+    -- /sao under: the full picture of what sits under the cursor.
+    function ns.ReportUnder()
+        local foci = ns.MouseFoci()
+        Print("mouse focus (" .. #foci .. "):" .. (#foci == 0 and " none - the game world gets the click." or ""))
+        for _, fr in ipairs(foci) do
+            local ok, line = pcall(ns.DescribeFrame, fr)
+            print("   " .. (ok and line or ("error: " .. tostring(line))))
+        end
+        local okU, list, total = pcall(ns.FramesUnderCursor, 10)
+        if okU then
+            Print("click-enabled frames under the cursor, topmost first (" .. total .. " total):")
+            for _, fr in ipairs(list) do
+                local ok, line = pcall(ns.DescribeFrame, fr)
+                print("   " .. (ok and line or ("error: " .. tostring(line))))
+            end
+        else
+            Print("frame scan failed: " .. tostring(list))
+        end
+        local okM, mo = pcall(UnitExists, "mouseover")
+        local okP, plate = false, nil
+        if C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+            okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, "mouseover")
+        end
+        local moTxt = not okM and "?" or IsSecret(mo) and "?" or (Plain(mo) and "yes" or "no")
+        local plTxt = not okP and "?" or IsSecret(plate) and "?" or (plate and "yes (a nameplate hit box is under the cursor)" or "no")
+        Print("mouseover unit: " .. moTxt .. "   mouseover nameplate: " .. plTxt)
+    end
+    -- Click-catchers nobody can see. Two kinds:
+    --   invisible: shown and taking clicks, but effective alpha ~0
+    --   empty: alpha is fine, but neither it nor its children (3 levels) draw anything
+    -- /sao blockers lists both; /sao blockers fix turns the mouse off on the invisible ones and on
+    -- empty ones of our own - never on protected (secure) frames.
     function ns.ScanBlockers(fix)
         local groups, order, total, fixed = {}, {}, 0, 0
         local fr = EnumerateFrames and EnumerateFrames()
         local guard = 0
         while fr and guard < 200000 do
             guard = guard + 1
-            local ok, hit = pcall(function()
+            local ok, kind = pcall(function()
                 if fr == WorldFrame or fr == UIParent or fr:IsForbidden() or not fr:IsVisible() then return false end
                 local click
                 if fr.IsMouseClickEnabled then click = fr:IsMouseClickEnabled() else click = fr:IsMouseEnabled() end
                 if IsSecret(click) or not click then return false end
-                local a = fr:GetEffectiveAlpha()
-                if IsSecret(a) or a > 0.03 then return false end
                 local w, h = fr:GetSize()
                 if IsSecret(w) or IsSecret(h) or w < 4 or h < 4 then return false end
-                return true
+                local a = fr:GetEffectiveAlpha()
+                if IsSecret(a) then return false end
+                if a <= 0.03 then return "invisible" end
+                if not ns.FrameHasContent(fr, 3, ns.FrameIsOurs(fr)) then return "empty" end
+                return false
             end)
-            if ok and hit then
+            if ok and kind then
                 total = total + 1
                 local label = ns.FrameLabel(fr)
                 local okP, parent = pcall(fr.GetParent, fr)
                 if okP and parent and parent ~= UIParent then label = label .. "  (in " .. ns.FrameLabel(parent) .. ")" end
+                label = "[" .. kind .. "] " .. label
                 if not groups[label] then groups[label] = 0; order[#order + 1] = label end
                 groups[label] = groups[label] + 1
-                if fix and not InCombatLockdown() then
+                if fix and not InCombatLockdown() and (kind == "invisible" or ns.FrameIsOurs(fr)) then
                     local okProt, prot = pcall(fr.IsProtected, fr)
-                    if okProt and not prot then
+                    if okProt and not IsSecret(prot) and not prot then
                         if fr.SetMouseClickEnabled then pcall(fr.SetMouseClickEnabled, fr, false)
                         else pcall(fr.EnableMouse, fr, false) end
                         fixed = fixed + 1
@@ -4480,15 +4703,28 @@ do
     local lf = CreateFrame("Frame")
     pcall(lf.RegisterEvent, lf, "GLOBAL_MOUSE_DOWN")
     lf:SetScript("OnEvent", function(_, _, button)
-        if button ~= "RightButton" then return end
-        local foci = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
+        if button ~= "RightButton" and button ~= "LeftButton" then return end
+        local foci = ns.MouseFoci()
         local names = {}
         for i, fr in ipairs(foci) do
             if i > 3 then break end
             names[#names + 1] = ns.FrameLabel(fr)
         end
+        local top = foci[1]
+        local extra = ""
+        if top and top ~= WorldFrame then
+            pcall(function()
+                local okF, forb = pcall(top.IsForbidden, top)
+                if okF and not forb then
+                    local a = top:GetEffectiveAlpha()
+                    extra = string.format("  [a=%s content=%s]", IsSecret(a) and "?" or string.format("%.2f", a),
+                        ns.FrameHasContent(top, 2, ns.FrameIsOurs(top)) and "yes" or "NO")
+                end
+            end)
+        end
         if #names == 0 then names[1] = "game world" end
-        table.insert(log, 1, date("%H:%M:%S") .. "  " .. table.concat(names, "  /  "))
+        table.insert(log, 1, date("%H:%M:%S") .. (button == "LeftButton" and " L " or " R ")
+            .. table.concat(names, "  /  ") .. extra)
         if #log > 15 then log[16] = nil end
     end)
 end
@@ -4724,7 +4960,10 @@ local function Init()
             end
         else
             -- the tank-buff cache can't refresh in combat; catch up now
-            if event == "PLAYER_REGEN_ENABLED" then RefreshTankBuffCache() end
+            if event == "PLAYER_REGEN_ENABLED" then
+                RefreshTankBuffCache()
+                if ns.hitRectsPending then ns.ApplyPartyHitRects() end
+            end
             HideBlizzard()
             -- and again next frame, for frames Blizzard creates in this same event
             if C_Timer then C_Timer.After(0, HideBlizzard) end

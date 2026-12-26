@@ -1042,16 +1042,22 @@ local function InitDefaults()
 end
 
 ---------------------------------------------------------------------------
--- Blizzard's built-in meter: fade it out (alpha 0, no mouse) while ours is shown.
+-- Blizzard's built-in meter: fade it out while ours is shown - alpha 0, mouse off
+-- on the whole tree, and scale collapsed to almost nothing so every child's hit
+-- rect (including rows Blizzard creates mid-fight) shrinks to ~0 px.
 -- Never Hide() it or turn off its CVar - that taints / may stop the data feed.
 ---------------------------------------------------------------------------
 do
+local TINY = 0.001 -- SetScale must be > 0
 local hooked = setmetatable({}, { __mode = "k" })
+local sbHooked = setmetatable({}, { __mode = "k" }) -- ScrollBox -> true once we get its acquired rows
 local mouseTicker
+local editModeFlag = false
+local settingScale = false -- recursion guard for our own SetScale calls (SetScale is hooked)
 local function BlizzFrames()
     local list = {}
     if _G.DamageMeter then list[#list + 1] = _G.DamageMeter end
-    for i = 1, 3 do
+    for i = 1, 6 do
         local w = _G["DamageMeterSessionWindow" .. i]
         if w then list[#list + 1] = w end
     end
@@ -1060,7 +1066,11 @@ end
 local faded = setmetatable({}, { __mode = "k" })
 local mouseOrig = setmetatable({}, { __mode = "k" }) -- frame -> { click, motion, wheel } before we turned the mouse off
 local alphaOrig = setmetatable({}, { __mode = "k" }) -- frame -> alpha before our fade
--- EnableMouse is only blocked on protected frames in combat; these display frames are normally not protected.
+local scaleOrig = setmetatable({}, { __mode = "k" }) -- frame -> scale before our shrink (present = we owe a restore)
+local function Hiding()
+    return meter and meter:IsShown() and mdb and mdb.hideBlizzard and true or false
+end
+-- EnableMouse / SetScale are only blocked on protected frames in combat; these display frames are normally not protected.
 local function CanTouch(fr)
     local okp, prot = pcall(fr.IsProtected, fr)
     return not (InCombatLockdown and InCombatLockdown() and okp and prot)
@@ -1070,6 +1080,47 @@ local function ReadBool(fr, method)
     local ok, v = pcall(fr[method], fr)
     if ok and not IsSecret(v) and type(v) == "boolean" then return v end
     return nil
+end
+local function ReadNum(fr, method)
+    if not fr[method] then return nil end
+    local ok, v = pcall(fr[method], fr)
+    if ok and not IsSecret(v) and type(v) == "number" then return v end
+    return nil
+end
+-- While Edit Mode is open we leave the scale alone so its geometry / saved layout stay correct.
+local function EditModeActive()
+    if editModeFlag then return true end
+    local em = _G.EditModeManagerFrame
+    if em and em.IsEditModeActive then
+        local ok, v = pcall(em.IsEditModeActive, em)
+        return ok and v == true
+    end
+    return false
+end
+local function SetScaleGuarded(f, s)
+    settingScale = true
+    local ok = pcall(f.SetScale, f, s)
+    settingScale = false
+    return ok
+end
+-- Returns true once the frame's hit area is collapsed (or an ancestor's already is).
+local function Shrink(f)
+    if not (f.SetScale and f.GetScale) or EditModeActive() or not CanTouch(f) then return false end
+    local cur = ReadNum(f, "GetScale")
+    if cur and cur <= TINY * 1.5 then return true end
+    local eff = ReadNum(f, "GetEffectiveScale")
+    if eff and eff < 0.01 and scaleOrig[f] == nil then return true end -- parent (DamageMeter) already collapsed
+    -- a real current scale is always the one to give back (also picks up layout changes we didn't see)
+    if cur and cur > 0.01 then scaleOrig[f] = cur elseif scaleOrig[f] == nil then scaleOrig[f] = 1 end
+    return SetScaleGuarded(f, TINY)
+end
+-- Returns true when nothing is owed any more; false = locked, retried later (ticker / PLAYER_REGEN_ENABLED).
+local function UnShrink(f)
+    local s = scaleOrig[f]
+    if s == nil then return true end
+    if not CanTouch(f) then return false end
+    if SetScaleGuarded(f, s) then scaleOrig[f] = nil; return true end
+    return false
 end
 -- Alpha 0 still takes mouse input, and EnableMouse on a parent doesn't reach children: walk the tree.
 local function MouseOff(fr)
@@ -1119,42 +1170,185 @@ local function RestoreMouse()
     end
     for i = 1, #done do mouseOrig[done[i]] = nil end
 end
+-- Undo everything we owe: alpha, scale (incl. frames that were locked earlier) and mouse.
+local function RestoreAll()
+    for f in pairs(faded) do
+        faded[f] = nil
+        pcall(f.SetAlpha, f, alphaOrig[f] or 1)
+        alphaOrig[f] = nil
+    end
+    local owed = {}
+    for f in pairs(scaleOrig) do owed[#owed + 1] = f end
+    for i = 1, #owed do UnShrink(owed[i]) end
+    RestoreMouse()
+end
 local function Fade(f)
-    local hide = meter and meter:IsShown() and mdb and mdb.hideBlizzard
-    if hide then
+    if Hiding() then
         if not faded[f] then
-            local ok, a = pcall(f.GetAlpha, f)
-            if ok and type(a) == "number" and not IsSecret(a) and a > 0 then alphaOrig[f] = a end
+            local a = ReadNum(f, "GetAlpha")
+            if a and a > 0 then alphaOrig[f] = a end
         end
         faded[f] = true
         pcall(f.SetAlpha, f, 0)
+        if EditModeActive() then UnShrink(f) else Shrink(f) end
         MouseOff(f)
     elseif faded[f] then
         -- only undo our own fade; leave Blizzard's own opacity alone otherwise
         faded[f] = nil
         pcall(f.SetAlpha, f, alphaOrig[f] or 1)
         alphaOrig[f] = nil
+        UnShrink(f)
     end
 end
-function ApplyBlizzardMeter()
-    for _, f in ipairs(BlizzFrames()) do
-        if not hooked[f] then
-            hooked[f] = true
-            hooksecurefunc(f, "Show", function(self) Fade(self) end)
-            if f.SetShown then hooksecurefunc(f, "SetShown", function(self) Fade(self) end) end
+local function SafeFade(self) pcall(Fade, self) end
+-- Blizzard (Edit Mode layout, settings) set its own scale while we hide: remember it, re-collapse.
+local function OnBlizzSetScale(self, s)
+    if settingScale then return end
+    if type(s) == "number" and not IsSecret(s) and s > 0.01 and (scaleOrig[self] ~= nil or faded[self]) then
+        scaleOrig[self] = s
+    end
+    if faded[self] and Hiding() and not EditModeActive() then Shrink(self) end
+end
+-- First table argument that is a frame (ScrollUtil passes (frame, elementData, new); raw registry adds an owner first).
+local function RowFrom(...)
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if type(v) == "table" and v.GetObjectType then return v end
+    end
+    return nil
+end
+local function OnRowAcquired(...)
+    if not Hiding() then return end
+    local fr = RowFrom(...)
+    if fr then pcall(MouseOff, fr) end
+end
+local function FindScrollBox(w)
+    if type(w.ScrollBox) == "table" then return w.ScrollBox end
+    if not w.GetChildren then return nil end
+    local kids = { pcall(w.GetChildren, w) }
+    if not kids[1] then return nil end
+    for i = 2, #kids do
+        local k = kids[i]
+        if type(k) == "table" then
+            if k.ForEachFrame and k.RegisterCallback then return k end
+            if type(k.ScrollBox) == "table" then return k.ScrollBox end
         end
+    end
+    return nil
+end
+-- Catch new rows the moment Blizzard's ScrollBox hands them out, not on the next tick.
+local function HookScrollBox(w)
+    local sb = FindScrollBox(w)
+    if not sb or sbHooked[sb] then return end
+    local SU = _G.ScrollUtil
+    if SU and SU.AddAcquiredFrameCallback then
+        if pcall(SU.AddAcquiredFrameCallback, sb, OnRowAcquired, sbHooked, false) then sbHooked[sb] = true end
+    elseif sb.RegisterCallback and _G.ScrollBoxListMixin and ScrollBoxListMixin.Event
+        and ScrollBoxListMixin.Event.OnAcquiredFrame then
+        if pcall(sb.RegisterCallback, sb, ScrollBoxListMixin.Event.OnAcquiredFrame, OnRowAcquired, sbHooked) then
+            sbHooked[sb] = true
+        end
+    end
+end
+local function HookFrame(f)
+    if hooked[f] then return end
+    hooked[f] = true
+    pcall(hooksecurefunc, f, "Show", SafeFade)
+    if f.SetShown then pcall(hooksecurefunc, f, "SetShown", SafeFade) end
+    if f.SetScale then
+        pcall(hooksecurefunc, f, "SetScale", function(self, s) pcall(OnBlizzSetScale, self, s) end)
+    end
+    -- Edit Mode re-layout entry points (exist only if the meter is an Edit Mode system)
+    if type(f.ApplySystemAnchor) == "function" then pcall(hooksecurefunc, f, "ApplySystemAnchor", SafeFade) end
+    if type(f.UpdateSystem) == "function" then pcall(hooksecurefunc, f, "UpdateSystem", SafeFade) end
+end
+local editHooked = false
+local function HookEditMode()
+    if editHooked then return end
+    local ER = _G.EventRegistry
+    if not (ER and ER.RegisterCallback) then return end
+    editHooked = true
+    pcall(ER.RegisterCallback, ER, "EditMode.Enter", function()
+        editModeFlag = true
+        if ApplyBlizzardMeter then pcall(ApplyBlizzardMeter) end
+    end, sbHooked)
+    pcall(ER.RegisterCallback, ER, "EditMode.Exit", function()
+        editModeFlag = false
+        if ApplyBlizzardMeter then pcall(ApplyBlizzardMeter) end
+        -- layout is re-applied right after Exit fires; collapse again once it has
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.2, function() if ApplyBlizzardMeter then pcall(ApplyBlizzardMeter) end end)
+        end
+    end, sbHooked)
+end
+function ApplyBlizzardMeter()
+    HookEditMode()
+    local hide = Hiding()
+    for _, f in ipairs(BlizzFrames()) do
+        HookFrame(f)
+        if f ~= _G.DamageMeter then HookScrollBox(f) end
         Fade(f)
     end
-    if not (meter and meter:IsShown() and mdb and mdb.hideBlizzard) then RestoreMouse() end
-    -- Blizzard's meter keeps creating row frames as fights go on; new ones arrive
-    -- mouse-enabled and, under our alpha 0, become invisible click-catchers (right-click
-    -- on mobs / loot "randomly" failing until a reload). Re-walk the faded tree each second.
+    if not hide then RestoreAll() end
+    -- Blizzard's meter keeps creating row frames as fights go on (lots in 5-player
+    -- dungeons: players, pets, guardians); new ones arrive mouse-enabled and, under our
+    -- alpha 0, become invisible click-catchers. The collapsed scale and the ScrollBox
+    -- callback cover that; this ticker is the fallback, and retries frames that were
+    -- locked (protected in combat) for both hiding and restoring.
     if not mouseTicker and C_Timer and C_Timer.NewTicker then
-        mouseTicker = C_Timer.NewTicker(1, function()
-            if not (meter and meter:IsShown() and mdb and mdb.hideBlizzard) then return end
-            for fr in pairs(faded) do pcall(MouseOff, fr) end
+        mouseTicker = C_Timer.NewTicker(0.5, function()
+            if Hiding() then
+                for fr in pairs(faded) do
+                    if not EditModeActive() then pcall(Shrink, fr) end
+                    pcall(MouseOff, fr)
+                end
+            elseif (next(faded) or next(scaleOrig) or next(mouseOrig))
+                and not (InCombatLockdown and InCombatLockdown()) then
+                pcall(RestoreAll)
+            end
         end)
     end
+end
+
+-- /sao meterdebug: state of each Blizzard meter frame (for "can't click" reports).
+local function CountMouse(fr, acc)
+    acc.n = acc.n + 1
+    local m = ReadBool(fr, "IsMouseClickEnabled")
+    if m == nil then m = ReadBool(fr, "IsMouseEnabled") end
+    if m == true then acc.mouse = acc.mouse + 1 end
+    if fr.GetChildren then
+        local kids = { pcall(fr.GetChildren, fr) }
+        if kids[1] then
+            for i = 2, #kids do
+                if type(kids[i]) == "table" then CountMouse(kids[i], acc) end
+            end
+        end
+    end
+end
+function ns.MeterBlizzReport()
+    local lines = {}
+    local list = BlizzFrames()
+    lines[#lines + 1] = ("  blizzard meter: hiding %s, edit mode %s, in combat lockdown %s, frames %d"):format(
+        tostring(Hiding()), tostring(EditModeActive()),
+        tostring(InCombatLockdown and InCombatLockdown() or false), #list)
+    for _, f in ipairs(list) do
+        local okn, name = pcall(f.GetName, f)
+        local acc = { n = 0, mouse = 0 }
+        pcall(CountMouse, f, acc)
+        local ea, sc = ReadNum(f, "GetEffectiveAlpha"), ReadNum(f, "GetScale")
+        local sb = f ~= _G.DamageMeter and FindScrollBox(f) or nil
+        local sbState = sb and (sbHooked[sb] and "hooked" or "not hooked") or "none"
+        lines[#lines + 1] = ("    %s: shown %s, eff. alpha %s, scale %s, faded %s, protected %s, mouse-enabled %d/%d frames, scrollbox %s"):format(
+            (okn and type(name) == "string" and not IsSecret(name)) and name or "?",
+            tostring(ReadBool(f, "IsShown")), ea and ("%.3f"):format(ea) or "?", sc and ("%.4f"):format(sc) or "?",
+            tostring(faded[f] == true), tostring(ReadBool(f, "IsProtected")), acc.mouse, acc.n,
+            sbState)
+    end
+    local owedS, owedM = 0, 0
+    for _ in pairs(scaleOrig) do owedS = owedS + 1 end
+    for _ in pairs(mouseOrig) do owedM = owedM + 1 end
+    lines[#lines + 1] = ("    owed restores: scale %d, mouse %d"):format(owedS, owedM)
+    return lines
 end
 end -- blizzard meter
 
@@ -1266,6 +1460,12 @@ function ns.MeterDebug()
         (Enum and Enum.DamageMeterType and Enum.DamageMeterType[mode.key] ~= nil) and "Enum" or "fallback"))
     DebugSession("current", SESSION.current, meterType)
     DebugSession("overall", SESSION.overall, meterType)
+    if ns.MeterBlizzReport then
+        local ok, lines = pcall(ns.MeterBlizzReport)
+        if ok and type(lines) == "table" then
+            for i = 1, #lines do Print(lines[i]) end
+        end
+    end
     if C_CVar and C_CVar.GetCVar then
         local ok, v = pcall(C_CVar.GetCVar, "damageMeterEnabled")
         if ok then Print("  CVar damageMeterEnabled: " .. Describe(v)) end
