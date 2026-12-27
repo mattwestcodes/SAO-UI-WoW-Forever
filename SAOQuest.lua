@@ -771,8 +771,8 @@ local function SkinActionButton(btn, tex, glow)
     end
     btn:HookScript("OnMouseDown", DiscDown)
     btn:HookScript("OnMouseUp", DiscUp)
-    btn:HookScript("OnEnable", RefreshActionButton)
-    btn:HookScript("OnDisable", RefreshActionButton)
+    btn:HookScript("OnEnable", function(b) if enabled then RefreshActionButton(b) end end)
+    btn:HookScript("OnDisable", function(b) if enabled then RefreshActionButton(b) end end)
     btn:HookScript("OnShow", function(b) if enabled then RefreshActionButton(b) end end)
     RefreshActionButton(btn)
 end

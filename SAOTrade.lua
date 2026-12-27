@@ -871,6 +871,7 @@ local function Apply()
         return false
     end
     pending = false
+    applied = true -- set before changing anything, so Revert can undo a partial Apply
     BuildPanel()
     InstallHooks()
     HideBlizzardArt()
@@ -889,7 +890,6 @@ local function Apply()
     Call("CancelButton", SkinRoundButton, cancel, "LootPass", cancelLabel, 1.00, 0.35, 0.35, 42)
     Call("CloseButton", SkinCloseButton)
     ui.skin:Show()
-    applied = true
     RefreshAll()
     return true
 end
@@ -1103,7 +1103,8 @@ local function MoneyString(copper, fallback)
 end
 
 local function BuildMock()
-    local f = CreateFrame("Frame", nil, UIParent)
+    local f = CreateFrame("Frame", "SAOFrames_TradePreview", UIParent)
+    if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "SAOFrames_TradePreview") end -- Esc closes it
     f:SetSize(344, 446)
     f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
     f:SetFrameStrata("HIGH")

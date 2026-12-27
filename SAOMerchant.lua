@@ -424,6 +424,7 @@ end
 -- Blizzard re-shows / re-colors its own tab text ("Merchant", "BuyBack") whenever tabs
 -- change, so its text is hidden again every time we update (only our labels show).
 local function HideBlizzardTabText(tab)
+    if not (enabled and skinned) then return end -- skin off: leave Blizzard's tab text alone
     KillFontStrings(tab)
     local fs = tab.Text or (tab.GetFontString and tab:GetFontString())
     if fs and not own[fs] then
@@ -824,6 +825,10 @@ local function Deactivate()
     -- Best effort: bring Blizzard's art back and hide ours (button textures, tab anchors and
     -- fonts stay changed until /reload).
     for region, a in pairs(hidden) do pcall(region.SetAlpha, region, a) end
+    for tab in pairs(tabParts) do -- tab text was also Hide()n, not only faded
+        local fs = tab.Text or (tab.GetFontString and tab:GetFontString())
+        if fs and fs.Show then pcall(fs.Show, fs) end
+    end
     for region in pairs(own) do
         local ok, kind = pcall(region.GetObjectType, region)
         if ok and kind ~= "MaskTexture" then pcall(region.Hide, region) end

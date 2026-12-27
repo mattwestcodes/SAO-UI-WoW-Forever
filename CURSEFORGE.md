@@ -37,7 +37,7 @@
 ## Notes
 - Optional SAO-style font: drop a font you have the rights to use into `Fonts\SAOUI.ttf` (see `Fonts\README.txt`). No font is bundled.
 - Built for WoW Forever (Interface 16001).
-- Original code and artwork written for this addon — no code taken from other addons.
+- Original code and artwork written for this addon. Flight-time data comes from InFlight (MIT licence, see Credits).
 
 ## Disclaimer
 Fan-made project inspired by *Sword Art Online*. Not affiliated with or endorsed by Kadokawa, Aniplex, Reki Kawahara or Blizzard Entertainment. All trademarks belong to their owners.

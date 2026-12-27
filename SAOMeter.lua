@@ -555,7 +555,7 @@ local function SessionMenu(owner)
         end
         Radio("Current fight", "current")
         Radio("Overall", "overall")
-        local past = PastFights()
+        local past = (C_DamageMeter and C_DamageMeter.GetCombatSessionFromID) and PastFights() or {}
         if #past > 0 then
             root:CreateDivider()
             root:CreateTitle("Past fights")
@@ -1186,7 +1186,7 @@ local function Fade(f)
     if Hiding() then
         if not faded[f] then
             local a = ReadNum(f, "GetAlpha")
-            if a and a > 0 then alphaOrig[f] = a end
+            if a then alphaOrig[f] = a end -- any readable alpha, 0 included (restored exactly)
         end
         faded[f] = true
         pcall(f.SetAlpha, f, 0)
@@ -1243,6 +1243,8 @@ local function HookScrollBox(w)
     local SU = _G.ScrollUtil
     if SU and SU.AddAcquiredFrameCallback then
         if pcall(SU.AddAcquiredFrameCallback, sb, OnRowAcquired, sbHooked, false) then sbHooked[sb] = true end
+        -- and again after Blizzard's row setup, which may turn the mouse back on
+        if SU.AddInitializedFrameCallback then pcall(SU.AddInitializedFrameCallback, sb, OnRowAcquired, sbHooked, false) end
     elseif sb.RegisterCallback and _G.ScrollBoxListMixin and ScrollBoxListMixin.Event
         and ScrollBoxListMixin.Event.OnAcquiredFrame then
         if pcall(sb.RegisterCallback, sb, ScrollBoxListMixin.Event.OnAcquiredFrame, OnRowAcquired, sbHooked) then
@@ -1299,8 +1301,9 @@ function ApplyBlizzardMeter()
         mouseTicker = C_Timer.NewTicker(0.5, function()
             if Hiding() then
                 for fr in pairs(faded) do
-                    if not EditModeActive() then pcall(Shrink, fr) end
-                    pcall(MouseOff, fr)
+                    local collapsed = not EditModeActive() and select(2, pcall(Shrink, fr)) == true
+                    -- a collapsed frame can't catch clicks: skip the (costly) tree walk
+                    if not collapsed then pcall(MouseOff, fr) end
                 end
             elseif (next(faded) or next(scaleOrig) or next(mouseOrig))
                 and not (InCombatLockdown and InCombatLockdown()) then

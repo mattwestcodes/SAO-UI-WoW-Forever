@@ -41,13 +41,30 @@ jobs:
         run: |
           VERSION=$(grep -m1 '^## Version:' SAOFrames.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
           TAG="v${VERSION}"
+          # a pushed tag (e.g. v1.7.0-beta1) is released under its own name
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then TAG="${GITHUB_REF_NAME}"; fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          # the changelog must describe the version being shipped
+          if ! grep -q "^## v${VERSION}\b" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## v${VERSION}' section - add it before releasing."
+            exit 1
+          fi
+          python3 tools/make_changelog.py
+          if ! git diff --quiet -- SAOChangelog.lua; then
+            echo "::error::SAOChangelog.lua is out of date - run python3 tools/make_changelog.py and commit it."
+            exit 1
+          fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             echo "Triggered by tag ${GITHUB_REF_NAME}"
             echo "release=true" >> "$GITHUB_OUTPUT"
           elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "$TAG already exists - nothing to release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
+            if [ "$(git rev-list -n1 "$TAG")" = "$(git rev-parse HEAD)" ]; then
+              echo "$TAG already points at this commit - retrying the upload."
+              echo "release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$TAG already exists - nothing to release."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

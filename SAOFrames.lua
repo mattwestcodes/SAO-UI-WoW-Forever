@@ -490,7 +490,8 @@ local function AddTooltip(f)
 end
 
 local function AuraOnEnter(self)
-    if not self.auraInstanceID then return end
+    local id = self.auraInstanceID
+    if not IsSecret(id) and id == nil then return end
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
     local fn = self.isBuff and GameTooltip.SetUnitBuffByAuraInstanceID or GameTooltip.SetUnitDebuffByAuraInstanceID
     local ok = fn and pcall(fn, GameTooltip, self.unit, self.auraInstanceID, self.filter)
@@ -948,6 +949,19 @@ local function FillRow(f, row, u, filter, diagKey)
     end
     diag.combat = InCombatLockdown()
     diag.count, diag.unit, diag.filter = #list, u, filter
+    for _, entry in ipairs(list) do
+        local icon = row[shown + 1]
+        if not icon then break end
+        local ok, good, why = pcall(SetAura, icon, u, entry.id, entry.index, filter, entry.stale, entry.aura)
+        if ok and good then
+            shown = shown + 1
+        else
+            diag.err = "SetAura: " .. tostring(ok and why or good)
+            icon:Hide()
+        end
+    end
+    -- Prune the icon cache to this row's auras, after SetAura has cached this pass's new
+    -- icons (pruning first dropped them on frames with two rows).
     if not diag.err and iconCache[u] then
         local keep = {}
         for _, entry in ipairs(list) do
@@ -959,17 +973,6 @@ local function FillRow(f, row, u, filter, diagKey)
         local merged = {}
         for _, k in pairs(f.cacheKeep) do for id, file in pairs(k) do merged[id] = file end end
         iconCache[u] = merged
-    end
-    for _, entry in ipairs(list) do
-        local icon = row[shown + 1]
-        if not icon then break end
-        local ok, good, why = pcall(SetAura, icon, u, entry.id, entry.index, filter, entry.stale, entry.aura)
-        if ok and good then
-            shown = shown + 1
-        else
-            diag.err = "SetAura: " .. tostring(ok and why or good)
-            icon:Hide()
-        end
     end
     auraDiag[diagKey] = diag
     local rkey = (diag.combat and "c:" or "") .. (diag.err or "")
@@ -1262,7 +1265,8 @@ local function UpdateAuras(f)
     f.auraCounts = counts
     counts.debuffs, counts.buffs = 0, 0
 
-    if u and UnitExists(u) then
+    local ex = u and UnitExists(u) -- may be secret on plate tokens: never truth-test it directly
+    if u and (IsSecret(ex) or ex) then
         counts.debuffs = FillRow(f, f.debuffs, u, DebuffFilter(f, u), key)
         if f.buffs then counts.buffs = FillRow(f, f.buffs, u, "HELPFUL", key .. "-buffs") end
     end
@@ -1460,7 +1464,9 @@ end
 
 UpdateHealth = function(f)
     local u = f.preview and "player" or f.unit
-    if not u or not UnitExists(u) then return end
+    if not u then return end
+    local ex = UnitExists(u) -- may be secret on plate tokens
+    if not IsSecret(ex) and not ex then return end
 
     local cur, max = UnitHealth(u), UnitHealthMax(u)
     f.bar:SetMinMaxValues(0, max)
@@ -1999,7 +2005,9 @@ end -- classification
 
 local function UpdateFrame(f)
     local u = f.preview and "player" or f.unit
-    if not u or not UnitExists(u) then return end
+    if not u then return end
+    local ex = UnitExists(u) -- may be secret on plate tokens
+    if not IsSecret(ex) and not ex then return end
 
     SetUnitName(f.name, u, not f.compact)
     PlaceLeftSpike(f)
@@ -2036,6 +2044,9 @@ local function OnEvent(f, event)
         iconCache.focus = nil
         listCache["focus|HARMFUL"], listCache["focus|HARMFUL|PLAYER"], listCache["focus|HELPFUL"] = nil, nil, nil
     end
+    if (event == "PLAYER_TARGET_CHANGED" and f.unit == "target") or (event == "PLAYER_FOCUS_CHANGED" and f.unit == "focus") then
+        if f.rareDecor then pcall(RareDecor, f, nil) end -- new unit: drawn fresh below
+    end
     if event == "PLAYER_TARGET_CHANGED" and f.unit == "target" then
         f.cacheKeep = nil
         iconCache.target = nil
@@ -2043,7 +2054,8 @@ local function OnEvent(f, event)
     end
     if event == "UNIT_AURA" then
         UpdateAuras(f)
-    elseif event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+    elseif event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" or event == "UNIT_HEAL_PREDICTION"
+        or event == "UNIT_ABSORB_AMOUNT_CHANGED" or event == "UNIT_HEAL_ABSORB_AMOUNT_CHANGED" then
         UpdateHealth(f)
     elseif POWER_EVENTS[event] then
         UpdatePower(f)
@@ -2461,6 +2473,7 @@ local UNIT_EVENTS = {
     "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_NAME_UPDATE", "UNIT_LEVEL",
     "UNIT_CONNECTION", "UNIT_FACTION", "UNIT_FLAGS", "UNIT_AURA",
     "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
+    "UNIT_HEAL_PREDICTION", "UNIT_ABSORB_AMOUNT_CHANGED", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED",
 }
 
 local function RegisterUnitEvents(f)
@@ -2470,7 +2483,7 @@ local function RegisterUnitEvents(f)
     f:RegisterEvent("PLAYER_ROLES_ASSIGNED")
     if not f.unit then return end
     if f.unit ~= "targettarget" then
-        for _, e in ipairs(UNIT_EVENTS) do f:RegisterUnitEvent(e, f.unit) end
+        for _, e in ipairs(UNIT_EVENTS) do pcall(f.RegisterUnitEvent, f, e, f.unit) end -- unknown names are skipped
     end
     if f.unit == "player" then
         f:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -3059,6 +3072,7 @@ local function OnPlateRemoved(unit)
         end
         f.threatColored = false
         f.rareAnnounced = nil
+        if f.rareDecor then pcall(RareDecor, f, nil) end -- a recycled plate must not keep "RARE"
         local uf = f:GetParent().UnitFrame
         if uf then pcall(uf.SetAlpha, uf, 1) end
     end
@@ -3115,7 +3129,9 @@ function ns.RestoreCVars()
 end
 
 local function ApplyFriendlyPlateCVars()
-    if InCombatLockdown() or not db.nameplates then return end
+    if InCombatLockdown() then ns.plateCVarsPending = true return end -- applied on PLAYER_REGEN_ENABLED
+    ns.plateCVarsPending = nil
+    if not db.nameplates then return end
     SetCVarSafe("nameplateShowFriends", db.friendlyPlates and "1" or "0")
     SetCVarSafe("nameplateShowFriendlyNPCs", db.friendlyNPCs and "1" or "0")
     if db.friendlyPlates or db.friendlyNPCs then
@@ -3209,7 +3225,7 @@ local function InitNameplates()
             UpdateThreat(f)
         elseif POWER_EVENTS[event] then
             -- power bars off and none showing: nothing to update
-            if db.plateMana ~= false or (f.plateManaBar and f.plateManaBar:IsShown()) then UpdatePower(f) end
+            if db.plateMana ~= false or (f.plateManaBar and f.power:IsShown()) then UpdatePower(f) end
         else
             UpdatePlate(f)
         end
@@ -3238,7 +3254,7 @@ local function InitNameplates()
                     if not ok then LogError("plate target: " .. tostring(err)) end
                 end
             end
-            if event == "PLAYER_REGEN_ENABLED" and not ev.cvarsApplied then
+            if event == "PLAYER_REGEN_ENABLED" and (not ev.cvarsApplied or ns.plateCVarsPending) then
                 ev.cvarsApplied = true
                 ApplyFriendlyPlateCVars()
             end
@@ -3252,13 +3268,14 @@ local function InitNameplates()
     -- Plate health: fast poll (~30x a second, same as the unit frames) so the %
     -- keeps up in combat.
     do
-        local poll, acc = CreateFrame("Frame"), 0
+        local poll, acc, n = CreateFrame("Frame"), 0, 0
         poll:SetScript("OnUpdate", function(_, elapsed)
             acc = acc + elapsed
             if acc < 0.033 then return end
             acc = 0
-            for _, f in pairs(plateByUnit) do
-                if f.ready then
+            n = (n + 1) % 3
+            for unit, f in pairs(plateByUnit) do
+                if f.ready and (n == 0 or Plain(UnitIsUnit(unit, "target"))) then
                     local ok, err = pcall(UpdateHealth, f)
                     if not ok then LogError("plate health: " .. tostring(err)) end
                 end
@@ -4074,7 +4091,8 @@ local function HandleCommand(msg)
     local combatOK = { [""] = true, help = true, debug = true, options = true, config = true,
         errors = true, meter = true, meterdebug = true, social = true, changelog = true, news = true,
         minimap = true, casttime = true, rarenotice = true, raresound = true, flight = true,
-        mouse = true, clicks = true, blockers = true, under = true } -- "blockers fix" is refused in combat below
+        mouse = true, clicks = true, blockers = true, under = true, hplag = true, smooth = true,
+        threat = true, clearerrors = true, meterreset = true } -- "blockers fix" is refused in combat below
     if not combatOK[cmd] and InCombatLockdown() then
         Print("can't change frames in combat.")
         return
@@ -4392,7 +4410,8 @@ local function HandleCommand(msg)
     elseif cmd == "socialtoggle" then
         if ns.SocialSetEnabled then ns.SocialSetEnabled(not (ns.IsSocialEnabled and ns.IsSocialEnabled())) end
     elseif cmd == "loot" then
-        if ns.LootSetEnabled then ns.LootSetEnabled(not (ns.IsLootEnabled and ns.IsLootEnabled()))
+        local isOn = ns.LootWanted or ns.IsLootEnabled -- the saved choice, not "currently active"
+        if ns.LootSetEnabled then ns.LootSetEnabled(not (isOn and isOn()))
         else Print("loot rolls aren't loaded.") end
     elseif cmd == "loottest" then
         if ns.LootTest then ns.LootTest() end
@@ -4610,7 +4629,10 @@ do
                 local click
                 if fr.IsMouseClickEnabled then click = fr:IsMouseClickEnabled() else click = fr:IsMouseEnabled() end
                 if IsSecret(click) or not click then return false end
-                local okO, over = pcall(fr.IsMouseOver, fr)
+                local okI, il, ir, it, ib = pcall(fr.GetHitRectInsets, fr)
+                if not okI or IsSecret(il) or IsSecret(ir) or IsSecret(it) or IsSecret(ib) then il, ir, it, ib = 0, 0, 0, 0 end
+                -- IsMouseOver(top, bottom, left, right) widens the rect; shrink it by the insets
+                local okO, over = pcall(fr.IsMouseOver, fr, -(it or 0), ib or 0, il or 0, -(ir or 0))
                 if not okO or IsSecret(over) or not over then return false end
                 local st, lv = fr:GetFrameStrata(), fr:GetFrameLevel()
                 return true, IsSecret(st) and 0 or ns.STRATA_ORDER[st] or 0, IsSecret(lv) and 0 or lv or 0
@@ -4670,7 +4692,10 @@ do
                 local w, h = fr:GetSize()
                 if IsSecret(w) or IsSecret(h) or w < 4 or h < 4 then return false end
                 local a = fr:GetEffectiveAlpha()
-                if IsSecret(a) then return false end
+                if IsSecret(a) then -- e.g. range-faded party frames in instances
+                    if not ns.FrameHasContent(fr, 3, ns.FrameIsOurs(fr)) then return "empty" end
+                    return false
+                end
                 if a <= 0.03 then return "invisible" end
                 if not ns.FrameHasContent(fr, 3, ns.FrameIsOurs(fr)) then return "empty" end
                 return false
@@ -4922,10 +4947,11 @@ local function Init()
     raidAnchor:SetScript("OnDragStart", StartDrag)
     raidAnchor:SetScript("OnDragStop", StopDrag)
 
-    Layout()
-    HideBlizzard()
-    ApplyBackground()
-    ApplyLock()
+    for _, it in ipairs({ { Layout, "layout" }, { HideBlizzard, "hide Blizzard frames" },
+        { ApplyBackground, "background" }, { ApplyLock, "lock" } }) do
+        local ok, err = pcall(it[1])
+        if not ok then LogError(it[2] .. " init: " .. tostring(err)); Print(it[2] .. " failed (see /sao errors).") end
+    end
     if not db.seenHint then
         Print("type /sao unlock to move frames, /sao for all options.")
         db.seenHint = true
@@ -5000,16 +5026,21 @@ local function Init()
                 end
             end
         end
-        for i = 1, 4 do UpdateRange(frames["party" .. i]) end
+        -- each call on its own pcall: one failing frame mustn't stop the rest of the tick
+        local function Try(fn, f, what)
+            local ok, err = pcall(fn, f)
+            if not ok then LogError("tick " .. what .. ": " .. tostring(err)) end
+        end
+        for i = 1, 4 do Try(UpdateRange, frames["party" .. i], "range") end
         for _, b in ipairs(raidButtons) do
-            if b:IsVisible() then UpdateRange(b); UpdateThreat(b) end
+            if b:IsVisible() then Try(UpdateRange, b, "range"); Try(UpdateThreat, b, "threat") end
         end
         for _, f in pairs(frames) do
-            UpdateThreat(f)
-            if f.auraHolders and f:IsVisible() then RestackAuras(f) end
+            Try(UpdateThreat, f, "threat")
+            if f.auraHolders and f:IsVisible() then Try(RestackAuras, f, "auras") end
         end
         local tot = frames.targettarget
-        if tot and tot:IsVisible() then UpdateFrame(tot) end
+        if tot and tot:IsVisible() then Try(UpdateFrame, tot, "tot") end
     end
 
     -- Feature inits: each fails on its own (logged) without stopping the rest of Init.

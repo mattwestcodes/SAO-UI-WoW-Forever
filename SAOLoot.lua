@@ -944,6 +944,9 @@ function ns.InitLoot()
     Activate()
 end
 
+-- The saved on/off choice (IsLootEnabled is false while rolls were handed back after a failure).
+function ns.LootWanted() return ldb ~= nil and ldb.enabled == true end
+
 function ns.IsLootEnabled()
     ldb = ldb or InitDefaults()
     return ldb ~= nil and ldb.enabled == true and active
