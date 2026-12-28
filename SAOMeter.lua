@@ -1186,7 +1186,9 @@ local function Fade(f)
     if Hiding() then
         if not faded[f] then
             local a = ReadNum(f, "GetAlpha")
-            if a then alphaOrig[f] = a end -- any readable alpha, 0 included (restored exactly)
+            -- 0 isn't kept: Blizzard may fade it in later, and restoring 0 would leave an
+            -- invisible but clickable meter (restore falls back to 1)
+            if a and a > 0 then alphaOrig[f] = a end
         end
         faded[f] = true
         pcall(f.SetAlpha, f, 0)

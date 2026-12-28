@@ -323,7 +323,7 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_CONTROL_LOST")
 ev:RegisterEvent("PLAYER_CONTROL_GAINED")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-ev:SetScript("OnEvent", function(_, event)
+ev:SetScript("OnEvent", function(_, event, isInitialLogin)
     local ok, err = pcall(function()
         if event == "PLAYER_CONTROL_LOST" then
             -- the taxi flag can lag behind losing control: keep checking for ~2 s, and time
@@ -337,7 +337,9 @@ ev:SetScript("OnEvent", function(_, event)
             end
             C_Timer.After(0.1, check)
         elseif event == "PLAYER_CONTROL_GAINED" then
-            if flight then ns.FlightLanded() end
+            -- also fires around loading screens mid-flight: only a real landing counts
+            -- (the ticker catches landings this misses)
+            if flight and not UnitOnTaxi("player") then ns.FlightLanded() end
         elseif event == "PLAYER_ENTERING_WORLD" then
             -- logged in / reloaded mid-flight: resume the saved flight (countdown intact);
             -- with nothing saved, fall back to elapsed-only timing. The taxi flag can lag
@@ -350,6 +352,13 @@ ev:SetScript("OnEvent", function(_, event)
                     local db = DB()
                     if db then db.flightActive = nil end -- landed (or never flew): drop the leftover
                 end
+            end
+            -- A fresh login can't trust the saved flight: the db is account-wide (could be
+            -- another character's) and offline time would skew the countdown and the learned
+            -- time. Only a /reload (or zone change) resumes it.
+            if isInitialLogin then
+                local db = DB()
+                if db then db.flightActive = nil end
             end
             check(false)
             C_Timer.After(1.5, function() pcall(check, true) end)

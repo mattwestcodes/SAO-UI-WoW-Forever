@@ -16,15 +16,32 @@ SAO-style unit frames: angled health bar that turns green → yellow → red, na
 Copy the `SAOFrames` folder into `World of Warcraft\_forever_\Interface\AddOns\`
 (Battle.net → WoW Forever → gear icon → Show in Explorer/Finder). The folder must contain `SAOFrames.toc` directly.
 
-## Options window
-Type `/sao` (or click SAO Frames in the minimap addon menu, or Esc > Options > AddOns) to open a
-clickable options window with every setting: lock/unlock, grid and snapping, sizes, feature
-toggles, threat role, reset and debug. Escape closes it.
+## Settings window
+Type `/sao` (or click the minimap button, SAO Frames in the minimap addon menu, or Esc > Options > AddOns)
+to open the settings. Every setting is an on/off switch with a short description, split over five tabs:
+- **General** – lock/unlock, reset positions, grid and snapping, grid spacing, frame and raid frame size,
+  SAO font, dark background, smooth bars, minimap button, hiding Blizzard's frames and raid tools tab.
+- **Unit Frames** – incoming heals, shields, red target bar, guild names, resting Z's, elite/rare borders,
+  level colors, "only my debuffs" on enemies, raid power bars, cast bar options.
+- **Nameplates** – SAO nameplates, enemy power bars, friendly player/NPC bars, dungeon friendly plates,
+  click-through friendly plates, threat glow, threat-colored bars, threat role.
+- **Windows** – damage meter, chat, social button, loot rolls, loot / trade / vendor / quest windows, plus previews.
+- **Extras** – rare notice and chime, flight timer, debug report, command list and "What's new".
+
+Settings that reload the UI ask first. The window remembers the last tab; Escape closes it. Each switch runs
+the matching `/sao` command, so the two always agree.
 
 While unlocked, a grid is drawn on screen (red center lines). With snapping on, a frame you drop
 lands on the nearest grid point.
 
+## Minimap button and What's new
+Left-click the minimap button for the settings, right-click to lock/unlock frames, drag it around the
+minimap edge. `/sao minimap` hides or shows it. After an update, chat mentions it once and the settings'
+"What's new" button is marked NEW until you open it. `/sao changelog` (or `/sao news`) opens the
+changelog any time.
+
 ## Commands
+`/sao help` lists every command with its current setting.
 - `/sao unlock` – shows blue "drag to move" handles on every frame (plus a raid placeholder); drag them
 - `/sao lock` – lock them again
 - `/sao scale 1.2` – player/target/party size (0.5–2)
@@ -38,12 +55,26 @@ lands on the nearest grid point.
 - `/sao blizz` – toggle hiding Blizzard's own unit and raid frames (reloads the UI).
 - `/sao raidtools` – show/hide Blizzard's raid tools tab on the left edge (markers, ready check);
   hidden by default (reloads the UI)
-
-Frames lock themselves automatically when combat starts.
 - `/sao grid` / `/sao snap` / `/sao gridsize 32` – grid while unlocked, snapping, grid spacing
+- `/sao castbar` – SAO player cast bar instead of Blizzard's (needs a /reload)
+- `/sao casttime` – seconds-left counter on cast bars
+- `/sao platemana` – power bar under enemy nameplates
+- `/sao flight` – flight timer on/off
+- `/sao rarenotice` / `/sao raresound` – rare SYSTEM NOTICE / its chime
+- `/sao minimap` – show/hide the minimap button
+- `/sao changelog` (or `/sao news`) – what's new in this version
 - `/sao errors` – list Lua errors this addon has caused (`/sao clearerrors` resets the log)
 - `/sao reset` – reset positions and scale
 - `/sao debug` – report what the debuff scan sees (works in combat)
+
+Frames lock themselves automatically when combat starts.
+
+If a click ever doesn't go through:
+- `/sao mouse` – which frame is under the cursor
+- `/sao under` – everything under the cursor (focus, clickable frames, nameplate hit box)
+- `/sao clicks` – what your last clicks landed on
+- `/sao blockers` – list invisible frames catching clicks; `/sao blockers fix` makes them click-through until /reload
+- `/sao hplag` – measures for 20 s how long your target's health takes to update after each hit
 
 Left-click a frame to target, right-click for the unit menu.
 
@@ -51,8 +82,10 @@ Left-click a frame to target, right-click for the unit menu.
 - You and group members: class icon cut into a slanted chip with a class-colored outline (red outline while you're in combat).
 - Target: red hostile / yellow neutral / green friendly, with the class icon if it's a player.
 
-## Health
-Health refreshes 10 times a second and the % is rounded down (19% means under 20%).
+## Health and mana
+Health refreshes about 30 times a second. Health and mana numbers show two decimals (2.87K, 1.25M);
+rage, energy and the like are whole numbers. The % is a whole number, rounded down (19% means under 20%).
+Incoming heals show as a pale green fill (`/sao heals`), shields as a pale blue layer (`/sao absorbs`).
 
 ## Nameplates
 Mob nameplates use the SAO look: bold name with health % above an angled bar colored by reaction
@@ -63,12 +96,27 @@ icon and name: gold = interruptible, grey = can't be interrupted, red flash = in
 Blizzard's own plate art is hidden. `/sao plates` turns them off (reloads). Turn off other nameplate addons such
 as Threat Plates so they don't draw on top.
 
+Enemies that use mana, rage, energy and so on get a slim power bar under the health bar (`/sao platemana`).
+
 ## Friendly nameplates
 Friendly plates show the unit's debuffs and then its buffs in two rows under the bar.
 The game hides friendly nameplates by default (friendly units only get name labels), so SAO Frames
 turns friendly player health bars on (`/sao friendly`); friendly NPC bars are optional
-(`/sao friendlynpcs`, off by default). In dungeons and raids the game locks friendly plates to
-Blizzard's own style, so they won't be SAO-styled there.
+(`/sao friendlynpcs`, off by default). Friendly plates are click-through, so they don't block clicks
+on mobs behind your group (`/sao clickthrough`). In dungeons and raids the game locks friendly plates to
+Blizzard's own style, so they won't be SAO-styled there; they keep Blizzard's health bars, with class
+colours and no realm names (`/sao dungeonplates`).
+
+## Cast bars
+Every cast bar can show the seconds left on the right (`/sao casttime`). Your own casts use a movable
+SAO cast bar instead of Blizzard's; drag it in `/sao unlock`. `/sao castbar` switches back to
+Blizzard's (needs a /reload).
+
+## Flight timer
+While on a flight path, a bar shows where you're headed, the time left and your progress. Route times
+come from InFlight's data (see Credits); a route it doesn't know is timed on your first flight and
+remembered. The Frequent Flier bonus is included, and a /reload mid-flight keeps the countdown going.
+Drag it in `/sao unlock`; `/sao flight` turns it off.
 
 ## Focus
 A focus frame (set focus as usual) styled like the target frame, a bit smaller, with its own
@@ -109,34 +157,40 @@ Role is detected automatically: Defensive Stance, Bear/Dire Bear Form or Righteo
 otherwise your spec, then your group role. Your own, party and raid frames glow when that
 person has aggro.
 
-## Damage / heal meter (1.3.0)
+## Damage / heal meter
 An SAO-styled meter window built on the game's own C_DamageMeter data (addons can't read
-the combat log). Click the title to cycle modes (damage, DPS, healing, HPS, absorbs,
-interrupts, dispels, damage taken, deaths...), use the header buttons to switch
-current/overall fight and to reset. Unlock with `/sao unlock` to drag it (grid snap applies).
+the combat log). Click the title for a dropdown of what to show (damage, DPS, healing, HPS,
+damage taken, interrupts, dispels, deaths). Click the fight on the right of the header for current
+fight, overall or a past fight. `R` resets, `X` closes. Unlock with `/sao unlock` to drag it (grid snap applies).
 - `/sao meter` show/hide, `/sao meterreset` reset all fights, `/sao meterdebug` diagnostics
-- Blizzard's built-in meter is faded out while this one is shown (never hidden, so its data keeps flowing).
+- Blizzard's built-in meter is faded out and shrunk out of the way while this one is shown (never hidden, so its data keeps flowing).
 - In combat the numbers are secret values: they display fine, but there are no percentages or totals row.
 - Needs the game's damage meter setting turned on; `/sao meterdebug` tells you if it's unavailable.
 
 ## SAO font
-Drop a font named `SAOUI.ttf` into `Fonts\` (see `Fonts\README.txt`) and `/reload`.
+Drop a font named `SAOUI.ttf` into `Fonts\` (see `Fonts\README.txt`) and restart the game (new font
+files aren't picked up by a /reload). An optional bold weight named `SAOUI-Bold.ttf` is used for bold
+text. No font is bundled; you supply it.
 Suggested: "SAO UI" by DarkBlackSwords (fan font of the anime UI) or Rajdhani (Google Fonts, OFL).
-Toggle with `/sao font` or in the options window. Missing/broken file = normal fonts.
+Turn it on or off with `/sao font on|off` (reloads) or in the settings. Missing/broken file = normal fonts.
 
 ## Elite / rare borders and level colors
 - Enemy elite = gold outline, rare = silver, rare elite = gold + silver, boss = red + gold (`/sao elite`).
+- Rares also get a diamond at each tip of the bar (silver for rare, gold for rare elite) and a RARE / RARE ELITE
+  tag in front of the name. When a rare's nameplate appears, an SAO "SYSTEM NOTICE" pops up with a chime
+  (each rare at most once per 5 minutes; `/sao rarenotice`, `/sao raresound` for the chime).
 - Enemy levels are colored by difficulty: gray (no XP), green, white (within 2 of you), orange (+3/+4), red (+5 or more).
   Mobs too high for the client to reveal ("??") show a red "your level + 10" with a "+", e.g. 30+ (`/sao levels`).
 - `/sao debug` lists, per nameplate, whether the aggro arrows are shown and why not.
 
-## 1.4.0: chat, social menu, loot rolls
+## Chat, social menu, loot and other windows
 - **Chat** (`/sao chat`): dark SAO glass panels, flat uppercase tabs (orange = selected), cyan input bar, SAO font.
 - **Social menu** (`/sao social`, or click the round button; drag it while unlocked): Party / Friend / Guild / Raid / Whisper
   lists with sub-actions. Macro keybind: `/click SAOFrames_SocialButton`. `/sao socialtoggle` hides the button.
 - **Loot rolls** (`/sao loot`): SAO message boxes with round NEED / GREED / DISENCHANT / PASS buttons and a countdown.
   `/sao loottest` shows a preview. If an SAO roll window ever fails, that roll falls back to Blizzard's window.
-- Dungeons/raids: friendly plates are locked by the game, so they keep Blizzard's default health bars there, with class colours and no realm names (`/sao dungeonplates`).
+- **Loot, trade, vendor and quest windows** (`/sao lootwindow`, `/sao trade`, `/sao merchant`, `/sao quest`): SAO-styled
+  windows in a soft steel-gray glass look. `/sao lootwindowtest` and `/sao tradetest` show previews.
 
 ## Credits
 

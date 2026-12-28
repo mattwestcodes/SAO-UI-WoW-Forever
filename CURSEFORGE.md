@@ -1,22 +1,33 @@
 # CurseForge project page (draft — paste into the project's description)
 
 <!-- WHATS-NEW:START -->
-## What's new in v1.6.3
+## What's new in v1.6.4
 
 ### Fixes
-- **Fixed: invisible boxes building up on screen and blocking clicks.**
-- Closed a remaining gap where a hidden Blizzard damage meter row could stay clickable.
-- Disabling or logging out no longer resets nameplate settings the addon never changed (e.g. Blizzard's class-coloured friendly names).
-- Errors in frequently-running code are now caught and logged once (`/sao errors`) instead of repeating and triggering the game's "large number of errors" warning.
-- The target frame's red bar works even when the game hides whether a mob is attackable.
-- Quest window buttons can no longer lose their position.
+- **Fixed: parts of the screen becoming unclickable in dungeons.**
+- Nameplate HP % no longer lags about half a second behind.
+- Cast bars no longer end early when you press another spell during a cast.
+- Threat: mobs stunned or charged at the pull no longer show as someone else's; arrows and the % now simply mean "it's on you".
+- Raid frames show shields and incoming heals straight away.
+- The RARE tag no longer sticks to normal mobs after a rare.
+- ...and 1 more (full list in the changelog)
+
+### New
+- New tabbed settings window (General, Unit Frames, Nameplates, Windows, Extras) with on/off switches and descriptions.
+- Minimap button (left-click settings, right-click lock/unlock) and an in-game "What's new" changelog.
+- Flight timer: destination, time left and progress while flying.
+- Movable SAO player cast bar, and a seconds-left counter on every cast bar.
+- Rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional on-screen SYSTEM NOTICE and chime.
+- Slim power bar under enemy nameplates for mobs that use mana, rage, energy and so on.
+- ...and 2 more (full list in the changelog)
 
 ### Changes
-- Frame placement: while unlocked, a **SNAP: ON / OFF** button sits at the top of the screen.
-- Friendly nameplates in dungeons and raids (Blizzard's own) use class-coloured health bars and hide realm names (`/sao dungeonplates`).
+- Health and mana numbers show two decimals (e.g. 2.87K); percentages stay whole numbers.
+- Bigger, centred health bars; taller damage meter bars; a bigger cast bar with a lighter border.
 
 ### New commands
-- `/sao blockers` lists any invisible frames catching clicks; `/sao blockers fix` makes them click-through until /reload.
+- `/sao flight`, `/sao castbar`, `/sao casttime`, `/sao platemana`, `/sao minimap`, `/sao changelog` (or `/sao news`), `/sao rarenotice`, `/sao raresound`, `/sao font on|off`.
+- `/sao under` lists every frame under the cursor, to track down anything blocking clicks.
 
 *Full changelog: the Files tab here, or in game via the minimap button > What's new.*
 
@@ -28,14 +39,18 @@
 **Summary (one sentence):** A fan-made, anime-inspired interface for WoW Forever: slanted HP bars, threat-aware nameplates, a damage meter and soft-glass loot, trade, vendor and quest windows.
 
 ## What it changes
-- **Unit frames:** player, target, focus, target-of-target, party and raid frames with slanted HP bars, HP %, power bars, class chips, roles, buffs/debuffs, incoming heals and shields, raid markers and ready checks.
-- **Nameplates:** reaction and threat colours, aggro arrows graded by threat % and role (stance/form aware), threat %, cast bars, debuffs, elite/rare borders and difficulty-coloured levels. In dungeons and raids the game locks friendly nameplates for all addons, so those keep the game's default health bars.
-- **Damage / heal meter** built on the game's own combat meter data.
+- **Unit frames:** player, target, focus, target-of-target, party and raid frames with slanted HP bars, HP %, power bars, class chips, roles, buffs/debuffs, incoming heals and shields, raid markers and ready checks. Health and mana show two decimals (e.g. 2.87K).
+- **Nameplates:** reaction and threat colours, aggro arrows graded by threat % and role (stance/form aware), threat %, cast bars, debuffs, a slim power bar under enemies, elite/rare borders and difficulty-coloured levels. In dungeons and raids the game locks friendly nameplates for all addons, so those keep the game's default health bars.
+- **Rare markers:** rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional SAO "SYSTEM NOTICE" with a chime when one shows up.
+- **Cast bars:** a movable SAO player cast bar in place of Blizzard's, and a seconds-left counter on every cast bar.
+- **Flight timer:** destination, time left and progress while on a flight path. Route times come from InFlight's data, unknown routes are learned on your first flight, the Frequent Flier bonus is included, and it survives a /reload mid-flight.
+- **Damage / heal meter** built on the game's own combat meter data, with dropdowns for the view (damage, healing, DPS, deaths...) and the fight (current, overall or a past fight).
 - **Windows:** chat skin, a round social menu (party / friend / guild / raid / whisper), need/greed/pass rolls, loot, trade, vendor and quest windows in a soft steel-gray glass style.
-- **Layout tools:** `/sao` opens the options; `/sao unlock` shows a grid with snapping so every frame can be moved.
+- **Settings and layout:** `/sao` or the minimap button opens a tabbed settings window (General, Unit Frames, Nameplates, Windows, Extras) with on/off switches and descriptions. `/sao unlock` shows a grid with snapping so every frame can be moved. Right-click the minimap button to lock/unlock.
+- **What's new:** an in-game changelog from the minimap button > What's new (or `/sao changelog`).
 
 ## Notes
-- Optional SAO-style font: drop a font you have the rights to use into `Fonts\SAOUI.ttf` (see `Fonts\README.txt`). No font is bundled.
+- Optional SAO-style font: drop a font you have the rights to use into `Fonts\SAOUI.ttf`, and optionally a bold weight as `Fonts\SAOUI-Bold.ttf` (see `Fonts\README.txt`). No font is bundled.
 - Built for WoW Forever (Interface 16001).
 - Original code and artwork written for this addon. Flight-time data comes from InFlight (MIT licence, see Credits).
 

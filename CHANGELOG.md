@@ -1,5 +1,33 @@
 # SAO Frames
 
+## v1.6.4
+**Fixes**
+- **Fixed: parts of the screen becoming unclickable in dungeons.** Blizzard's hidden damage meter kept adding invisible rows during group fights that caught clicks; it's now shrunk out of the way while the SAO meter is shown. Party frames also only take clicks on their name and bars, not the empty space around them.
+- Nameplate HP % no longer lags about half a second behind.
+- Cast bars no longer end early when you press another spell during a cast.
+- Threat: mobs stunned or charged at the pull no longer show as someone else's; arrows and the % now simply mean "it's on you".
+- Raid frames show shields and incoming heals straight away.
+- The RARE tag no longer sticks to normal mobs after a rare.
+- Dozens of smaller fixes from a full code review: fewer errors in dungeons, vendor tab labels and quest button text with those skins off, `/sao loot` toggling, the trade preview, and more.
+
+**New**
+- New tabbed settings window (General, Unit Frames, Nameplates, Windows, Extras) with on/off switches and descriptions.
+- Minimap button (left-click settings, right-click lock/unlock) and an in-game "What's new" changelog.
+- Flight timer: destination, time left and progress while flying. Route times come from InFlight's data, unknown routes are learned, the Frequent Flier bonus is included, and it survives a /reload mid-flight.
+- Movable SAO player cast bar, and a seconds-left counter on every cast bar.
+- Rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional on-screen SYSTEM NOTICE and chime.
+- Slim power bar under enemy nameplates for mobs that use mana, rage, energy and so on.
+- Damage meter: dropdown menus for the view and the fight, including past fights.
+- Support for a bold SAO font file (`Fonts\SAOUI-Bold.ttf`, you supply it).
+
+**Changes**
+- Health and mana numbers show two decimals (e.g. 2.87K); percentages stay whole numbers.
+- Bigger, centred health bars; taller damage meter bars; a bigger cast bar with a lighter border.
+
+**New commands**
+- `/sao flight`, `/sao castbar`, `/sao casttime`, `/sao platemana`, `/sao minimap`, `/sao changelog` (or `/sao news`), `/sao rarenotice`, `/sao raresound`, `/sao font on|off`.
+- `/sao under` lists every frame under the cursor, to track down anything blocking clicks.
+
 ## v1.6.3
 **Fixes**
 - **Fixed: invisible boxes building up on screen and blocking clicks.** Over a play session, nameplate buff/debuff rows could be left behind when their nameplate went away, staying invisible but still catching clicks, until large parts of the screen couldn't be clicked without a /reload. They now always disappear with their nameplate and never take mouse clicks.

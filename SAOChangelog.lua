@@ -1,6 +1,31 @@
 -- Generated from CHANGELOG.md by tools/make_changelog.py - do not edit by hand.
 local _, ns = ...
 ns.CHANGELOG_TEXT = [=[
+|cff66d9ffv1.6.4|r
+|cffffffffFIXES|r
+  • |cffffffffFixed: parts of the screen becoming unclickable in dungeons.|r Blizzard's hidden damage meter kept adding invisible rows during group fights that caught clicks; it's now shrunk out of the way while the SAO meter is shown. Party frames also only take clicks on their name and bars, not the empty space around them.
+  • Nameplate HP % no longer lags about half a second behind.
+  • Cast bars no longer end early when you press another spell during a cast.
+  • Threat: mobs stunned or charged at the pull no longer show as someone else's; arrows and the % now simply mean "it's on you".
+  • Raid frames show shields and incoming heals straight away.
+  • The RARE tag no longer sticks to normal mobs after a rare.
+  • Dozens of smaller fixes from a full code review: fewer errors in dungeons, vendor tab labels and quest button text with those skins off, |cffffd27f/sao loot|r toggling, the trade preview, and more.
+|cffffffffNEW|r
+  • New tabbed settings window (General, Unit Frames, Nameplates, Windows, Extras) with on/off switches and descriptions.
+  • Minimap button (left-click settings, right-click lock/unlock) and an in-game "What's new" changelog.
+  • Flight timer: destination, time left and progress while flying. Route times come from InFlight's data, unknown routes are learned, the Frequent Flier bonus is included, and it survives a /reload mid-flight.
+  • Movable SAO player cast bar, and a seconds-left counter on every cast bar.
+  • Rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional on-screen SYSTEM NOTICE and chime.
+  • Slim power bar under enemy nameplates for mobs that use mana, rage, energy and so on.
+  • Damage meter: dropdown menus for the view and the fight, including past fights.
+  • Support for a bold SAO font file (|cffffd27fFonts\SAOUI-Bold.ttf|r, you supply it).
+|cffffffffCHANGES|r
+  • Health and mana numbers show two decimals (e.g. 2.87K); percentages stay whole numbers.
+  • Bigger, centred health bars; taller damage meter bars; a bigger cast bar with a lighter border.
+|cffffffffNEW COMMANDS|r
+  • |cffffd27f/sao flight|r, |cffffd27f/sao castbar|r, |cffffd27f/sao casttime|r, |cffffd27f/sao platemana|r, |cffffd27f/sao minimap|r, |cffffd27f/sao changelog|r (or |cffffd27f/sao news|r), |cffffd27f/sao rarenotice|r, |cffffd27f/sao raresound|r, |cffffd27f/sao font on||off|r.
+  • |cffffd27f/sao under|r lists every frame under the cursor, to track down anything blocking clicks.
+
 |cff66d9ffv1.6.3|r
 |cffffffffFIXES|r
   • |cffffffffFixed: invisible boxes building up on screen and blocking clicks.|r Over a play session, nameplate buff/debuff rows could be left behind when their nameplate went away, staying invisible but still catching clicks, until large parts of the screen couldn't be clicked without a /reload. They now always disappear with their nameplate and never take mouse clicks.

@@ -1104,7 +1104,10 @@ end
 
 local function BuildMock()
     local f = CreateFrame("Frame", "SAOFrames_TradePreview", UIParent)
-    if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "SAOFrames_TradePreview") end -- Esc closes it
+    f:Hide() -- hidden until fully built: a failed build must not leave a clickable box behind
+    if type(UISpecialFrames) == "table" and not tContains(UISpecialFrames, "SAOFrames_TradePreview") then
+        table.insert(UISpecialFrames, "SAOFrames_TradePreview") -- Esc closes it
+    end
     f:SetSize(344, 446)
     f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
     f:SetFrameStrata("HIGH")
