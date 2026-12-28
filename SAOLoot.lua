@@ -539,6 +539,12 @@ local function Fill(d, info)
     d.count:SetText(type(count) == "number" and count > 1 and count or "")
     d.headerText = HeaderText(info.type, info.ilvl, info.quality)
     d.subText = Plain(info.bop) and "Binds when picked up" or ""
+    -- Can't Need or Greed (e.g. a unique item you already carry): say why on the dialog
+    -- itself, not only in the button tooltip, so it doesn't look like the window is broken.
+    if not Allowed(info.canNeed) and not Allowed(info.canGreed) then
+        local why = ReasonText(info.reasonGreed, info.deSkill) or ReasonText(info.reasonNeed, info.deSkill)
+        d.subText = "|cffff6060" .. (why or "You can't roll on this item") .. " - Pass only|r"
+    end
     d.header:SetText(d.headerText)
     d.sub:SetText(d.subText)
     d.bar:SetValue(1)
