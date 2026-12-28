@@ -24,6 +24,7 @@
 ### Changes
 - Health and mana numbers show two decimals (e.g. 2.87K); percentages stay whole numbers.
 - Bigger, centred health bars; taller damage meter bars; a bigger cast bar with a lighter border.
+- Loot rolls say why when you can only Pass (for example a unique item you already carry).
 
 ### New commands
 - `/sao flight`, `/sao castbar`, `/sao casttime`, `/sao platemana`, `/sao minimap`, `/sao changelog` (or `/sao news`), `/sao rarenotice`, `/sao raresound`, `/sao font on|off`.

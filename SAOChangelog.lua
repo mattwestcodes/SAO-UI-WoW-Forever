@@ -23,6 +23,7 @@ ns.CHANGELOG_TEXT = [=[
 |cffffffffCHANGES|r
   • Health and mana numbers show two decimals (e.g. 2.87K); percentages stay whole numbers.
   • Bigger, centred health bars; taller damage meter bars; a bigger cast bar with a lighter border.
+  • Loot rolls say why when you can only Pass (for example a unique item you already carry).
 |cffffffffNEW COMMANDS|r
   • |cffffd27f/sao flight|r, |cffffd27f/sao castbar|r, |cffffd27f/sao casttime|r, |cffffd27f/sao platemana|r, |cffffd27f/sao minimap|r, |cffffd27f/sao changelog|r (or |cffffd27f/sao news|r), |cffffd27f/sao rarenotice|r, |cffffd27f/sao raresound|r, |cffffd27f/sao font on||off|r.
   • |cffffd27f/sao under|r lists every frame under the cursor, to track down anything blocking clicks.
