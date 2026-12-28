@@ -2,7 +2,7 @@
 
 ## v1.6.4
 **Fixes**
-- **Fixed: parts of the screen becoming unclickable in dungeons.** Blizzard's hidden damage meter kept adding invisible rows during group fights that caught clicks; it's now shrunk out of the way while the SAO meter is shown. Party frames also only take clicks on their name and bars, not the empty space around them.
+- **Fixed: parts of the screen becoming unclickable in dungeons.** Blizzard's empty loot-roll holder above the action bars and its hidden damage meter rows kept catching clicks after group loot and fights; both are now click-through. Party frames also only take clicks on their name and bars, not the empty space around them.
 - Nameplate HP % no longer lags about half a second behind.
 - Cast bars no longer end early when you press another spell during a cast.
 - Threat: mobs stunned or charged at the pull no longer show as someone else's; arrows and the % now simply mean "it's on you".
@@ -18,6 +18,7 @@
 - Rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional on-screen SYSTEM NOTICE and chime.
 - Slim power bar under enemy nameplates for mobs that use mana, rage, energy and so on.
 - Damage meter: dropdown menus for the view and the fight, including past fights.
+- Works with click-casting addons like Clique: your click bindings now apply on SAO player, target, focus, party and raid frames.
 - Support for a bold SAO font file (`Fonts\SAOUI-Bold.ttf`, you supply it).
 
 **Changes**

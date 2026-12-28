@@ -2503,6 +2503,16 @@ end
 -- Frame construction
 ---------------------------------------------------------------------------
 
+-- Click-casting addons (Clique and others) find unit frames through the shared global
+-- ClickCastFrames table: frames listed there get the user's click bindings. Adding a frame
+-- after Clique loaded is fine (Clique watches the table; it defers combat changes itself).
+function ns.RegisterClickCast(btn)
+    if not btn then return end
+    ClickCastFrames = ClickCastFrames or {}
+    local ok, err = pcall(function() ClickCastFrames[btn] = true end)
+    if not ok then LogError("click-cast register: " .. tostring(err)) end
+end
+
 -- Player / target / party: full-size SAO frame.
 local function CreateUnitFrame(cfg, parent)
     local f = CreateFrame("Button", "SAOFrames_" .. cfg.key, parent, "SecureUnitButtonTemplate")
@@ -2516,6 +2526,7 @@ local function CreateUnitFrame(cfg, parent)
     f:SetAttribute("unit", cfg.unit)
     f:SetAttribute("*type1", "target")
     f:SetAttribute("*type2", "togglemenu")
+    ns.RegisterClickCast(f) -- Clique etc.
 
     AddPanel(f)
 
@@ -3340,6 +3351,7 @@ local function CreateToTFrame(cfg)
     f:SetAttribute("unit", cfg.unit)
     f:SetAttribute("*type1", "target")
     f:SetAttribute("*type2", "togglemenu")
+    ns.RegisterClickCast(f) -- Clique etc.
 
     AddPanel(f)
 
@@ -3429,6 +3441,7 @@ local function StyleRaidButton(b)
     RegisterUnitEvents(b)
 
     raidButtons[#raidButtons + 1] = b
+    ns.RegisterClickCast(b) -- Clique etc.
 end
 
 local function CreateRaid()

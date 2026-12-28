@@ -19,7 +19,7 @@
 - Movable SAO player cast bar, and a seconds-left counter on every cast bar.
 - Rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional on-screen SYSTEM NOTICE and chime.
 - Slim power bar under enemy nameplates for mobs that use mana, rage, energy and so on.
-- ...and 2 more (full list in the changelog)
+- ...and 3 more (full list in the changelog)
 
 ### Changes
 - Health and mana numbers show two decimals (e.g. 2.87K); percentages stay whole numbers.
