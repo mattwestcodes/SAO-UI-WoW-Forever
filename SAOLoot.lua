@@ -758,7 +758,8 @@ local function ContainerClickThrough(on)
         if containerMouse == nil then
             local ok, v = pcall(c.IsMouseEnabled, c)
             v = ok and Plain(v)
-            containerMouse = (v == true)
+            if type(v) ~= "boolean" then return end -- can't tell: leave it as it is
+            containerMouse = v
         end
         pcall(c.EnableMouse, c, false)
     elseif containerMouse ~= nil then

@@ -3872,6 +3872,9 @@ local function ApplyLock()
     for _, cfg in ipairs(UNITS) do
         local f = frames[cfg.key]
         f.mover:SetShown(not db.locked)
+        -- drag only while unlocked: on locked frames a drag could swallow a click
+        -- (e.g. a Clique click-cast with a slight mouse move)
+        if db.locked then pcall(f.RegisterForDrag, f) else pcall(f.RegisterForDrag, f, "LeftButton") end
         if cfg.unit ~= "player" then
             if db.locked then
                 f.preview = false
@@ -3992,7 +3995,7 @@ local function Help()
     print("  /sao mouse       - show which frame is under the cursor (if a click doesn't go through)")
     print("  /sao under       - everything under the cursor: focus, clickable frames, nameplate hit box")
     print("  /sao clicks      - what each of your last clicks landed on")
-    print("  /sao blockers    - list invisible frames that catch clicks (/sao blockers fix to clear them)")
+    print("  /sao blockers    - list invisible frames that catch clicks (all = full list, fix = clear them)")
     print("  /sao changelog   - what's new in this version")
     print("  /sao flight      - timer bar while on a flight path (now " .. (db.flightTimer ~= false and "on" or "off") .. ")")
     print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
@@ -4309,7 +4312,7 @@ local function HandleCommand(msg)
         Print(total .. " invisible/empty frame(s) catching clicks" .. (fix and (" - mouse turned off on " .. fixed .. ".") or ":"))
         for i, label in ipairs(order) do
             local limit = arg == "all" and 999 or 8
-            if i > limit then print("   ...and " .. (#order - limit) .. " more kinds (/sao blockers all)") break end
+            if i > limit then print("   ...and " .. (#order - limit) .. " more kinds" .. (fix and "" or " (/sao blockers all)")) break end
             print("   " .. groups[label] .. "x  " .. label)
         end
         if not fix then Print("type /sao blockers fix to make the invisible ones (and empty SAO ones) click-through until /reload. /sao under shows what's at the cursor.") end
