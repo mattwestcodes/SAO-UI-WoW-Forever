@@ -745,7 +745,30 @@ local function Suppress()
     end
 end
 
+-- Blizzard's GroupLootContainer (above the action bars) stays shown and mouse-enabled
+-- after its roll frames are hidden by us, so it sat there empty, catching clicks in
+-- dungeons. It never needs the mouse itself (roll frames inside take their own clicks),
+-- so make it click-through while our dialogs are active; restore the original on Restore.
+local containerMouse
+local function ContainerClickThrough(on)
+    local c = _G.GroupLootContainer
+    if not (c and c.EnableMouse and c.IsMouseEnabled) then return end
+    if InCombatLockdown() and c.IsProtected and c:IsProtected() then return end
+    if on then
+        if containerMouse == nil then
+            local ok, v = pcall(c.IsMouseEnabled, c)
+            v = ok and Plain(v)
+            containerMouse = (v == true)
+        end
+        pcall(c.EnableMouse, c, false)
+    elseif containerMouse ~= nil then
+        pcall(c.EnableMouse, c, containerMouse)
+        containerMouse = nil
+    end
+end
+
 local function Restore()
+    ContainerClickThrough(false)
     for i = #suppressed, 1, -1 do
         local f = suppressed[i]
         local ok, err = pcall(f.RegisterEvent, f, "START_LOOT_ROLL")
@@ -769,6 +792,14 @@ local function GuardOnShow(self)
 end
 
 local function GuardBlizzardFrames()
+    if active then
+        ContainerClickThrough(true)
+        local c = _G.GroupLootContainer
+        if c and c.HookScript and not guarded[c] then -- Blizzard may re-show / re-enable it
+            guarded[c] = true
+            c:HookScript("OnShow", function() if active then ContainerClickThrough(true) end end)
+        end
+    end
     for i = 1, math.max(4, tonumber(NUM_GROUP_LOOT_FRAMES) or 4) do
         local f = _G["GroupLootFrame" .. i]
         if f and f.HookScript then

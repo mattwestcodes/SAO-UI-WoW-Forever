@@ -4295,7 +4295,8 @@ local function HandleCommand(msg)
         if total == 0 then Print("no invisible or empty click-catching frames found.") return end
         Print(total .. " invisible/empty frame(s) catching clicks" .. (fix and (" - mouse turned off on " .. fixed .. ".") or ":"))
         for i, label in ipairs(order) do
-            if i > 8 then print("   ...and " .. (#order - 8) .. " more kinds") break end
+            local limit = arg == "all" and 999 or 8
+            if i > limit then print("   ...and " .. (#order - limit) .. " more kinds (/sao blockers all)") break end
             print("   " .. groups[label] .. "x  " .. label)
         end
         if not fix then Print("type /sao blockers fix to make the invisible ones (and empty SAO ones) click-through until /reload. /sao under shows what's at the cursor.") end
