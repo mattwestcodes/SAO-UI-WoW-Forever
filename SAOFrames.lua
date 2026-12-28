@@ -939,6 +939,7 @@ local listCache = {}
 local function FillRow(f, row, u, filter, diagKey)
     local shown = 0
     local list, diag = ScanAuras(u, filter, #row)
+    local scanErr = diag.err -- the scan's own error (SetAura failures below don't count)
     local ckey = u .. "|" .. filter
     if #list > 0 or not diag.err then
         listCache[ckey] = list
@@ -962,7 +963,7 @@ local function FillRow(f, row, u, filter, diagKey)
     end
     -- Prune the icon cache to this row's auras, after SetAura has cached this pass's new
     -- icons (pruning first dropped them on frames with two rows).
-    if not diag.err and iconCache[u] then
+    if not scanErr and iconCache[u] then
         local keep = {}
         for _, entry in ipairs(list) do
             if not IsSecret(entry.id) and iconCache[u][entry.id] then keep[entry.id] = iconCache[u][entry.id] end
@@ -4631,7 +4632,8 @@ do
                 if IsSecret(click) or not click then return false end
                 local okI, il, ir, it, ib = pcall(fr.GetHitRectInsets, fr)
                 if not okI or IsSecret(il) or IsSecret(ir) or IsSecret(it) or IsSecret(ib) then il, ir, it, ib = 0, 0, 0, 0 end
-                -- IsMouseOver(top, bottom, left, right) widens the rect; shrink it by the insets
+                -- IsMouseOver(top, bottom, left, right): +top/+right and -bottom/-left grow the
+                -- rect, so these signs shrink each side by its hit-rect inset
                 local okO, over = pcall(fr.IsMouseOver, fr, -(it or 0), ib or 0, il or 0, -(ir or 0))
                 if not okO or IsSecret(over) or not over then return false end
                 local st, lv = fr:GetFrameStrata(), fr:GetFrameLevel()
