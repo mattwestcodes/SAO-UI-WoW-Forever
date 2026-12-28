@@ -207,6 +207,34 @@ local function Enabled()
     return db and db.flightTimer ~= false
 end
 
+-- The flight in progress is also saved (db.flightActive) so a /reload mid-air resumes the
+-- countdown instead of starting over as "in flight". Wall-clock time() survives reloads.
+local function SaveActive()
+    local db = DB()
+    if not db then return end
+    if not flight then db.flightActive = nil return end
+    db.flightActive = { from = flight.from, to = flight.to, fromID = flight.fromID, toID = flight.toID,
+        factor = flight.factor, known = flight.known, noRecord = flight.noRecord,
+        startEpoch = time() - math.floor(GetTime() - flight.start + 0.5) }
+end
+
+-- Resume a saved flight after a reload/relog while still on the taxi. False if none fits.
+local function ResumeFlight()
+    local db = DB()
+    local a = db and db.flightActive
+    if flight or not a or not Enabled() or type(a.startEpoch) ~= "number" then return false end
+    local elapsed = time() - a.startEpoch
+    local limit = (a.known and a.known > 0 and a.known or 1800) + 120
+    if elapsed < 0 or elapsed > limit then db.flightActive = nil return false end -- stale
+    flight = { from = a.from, to = a.to, fromID = a.fromID, toID = a.toID, factor = a.factor,
+               known = a.known, noRecord = a.noRecord, start = GetTime() - elapsed }
+    if not bar then Build() end
+    bar:Show()
+    Refresh()
+    ticker:Show()
+    return true
+end
+
 local function StartFlight(t0)
     if flight or not Enabled() then return end
     local p = pending or {}
@@ -218,6 +246,7 @@ local function StartFlight(t0)
     local factor = SpeedFactor()
     flight = { from = p.from, to = p.to, fromID = p.fromID, toID = p.toID, start = t0 or GetTime(),
                factor = factor, known = base and base * factor or nil }
+    SaveActive()
     if not bar then Build() end
     bar:Show()
     Refresh()
@@ -247,6 +276,7 @@ function ns.FlightLanded()
         end
     end
     flight = nil
+    SaveActive() -- clears db.flightActive
     ticker:Hide()
     if bar and not preview then bar:Hide() end
     if preview then Refresh() end
@@ -284,7 +314,9 @@ end
 if hooksecurefunc and TakeTaxiNode then hooksecurefunc("TakeTaxiNode", OnTakeTaxi) end
 -- "Request early landing" ends the trip at the next stop: don't learn that as the full route.
 if hooksecurefunc and TaxiRequestEarlyLanding then
-    hooksecurefunc("TaxiRequestEarlyLanding", function() if flight then flight.noRecord = true end end)
+    hooksecurefunc("TaxiRequestEarlyLanding", function()
+        if flight then flight.noRecord = true; SaveActive() end
+    end)
 end
 
 local ev = CreateFrame("Frame")
@@ -307,8 +339,20 @@ ev:SetScript("OnEvent", function(_, event)
         elseif event == "PLAYER_CONTROL_GAINED" then
             if flight then ns.FlightLanded() end
         elseif event == "PLAYER_ENTERING_WORLD" then
-            -- logged in / reloaded mid-flight: show elapsed-only timing from here
-            if UnitOnTaxi("player") and not flight then StartFlight() end
+            -- logged in / reloaded mid-flight: resume the saved flight (countdown intact);
+            -- with nothing saved, fall back to elapsed-only timing. The taxi flag can lag
+            -- behind the loading screen, so look again a moment later.
+            local function check(last)
+                if flight then return end
+                if UnitOnTaxi("player") then
+                    if not ResumeFlight() then StartFlight() end
+                elseif last then
+                    local db = DB()
+                    if db then db.flightActive = nil end -- landed (or never flew): drop the leftover
+                end
+            end
+            check(false)
+            C_Timer.After(1.5, function() pcall(check, true) end)
         end
     end)
     if not ok and ns.LogError then ns.LogError("flight timer: " .. tostring(err)) end
@@ -350,6 +394,7 @@ function ns.FlightToggle()
         ns.FlightSetLocked(db.locked)
     else
         flight = nil
+        SaveActive() -- timer turned off: forget the saved flight too
         ticker:Hide()
         preview = false
         if bar then bar:Hide(); bar:EnableMouse(false) end
