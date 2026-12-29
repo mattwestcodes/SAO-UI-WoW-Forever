@@ -1,5 +1,16 @@
 # SAO Frames
 
+## v1.6.5
+**Fixes**
+- Rare markers no longer get stuck on normal mobs or players after a rare's nameplate is reused.
+- The RARE tag and the rare SYSTEM NOTICE are much easier to read (plain font, no heavy outline).
+
+**New**
+- Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
+
+**New commands**
+- `/sao leader`
+
 ## v1.6.4
 **Fixes**
 - **Fixed: parts of the screen becoming unclickable in dungeons.** Blizzard's empty loot-roll holder above the action bars and its hidden damage meter rows kept catching clicks after group loot and fights; both are now click-through. Party frames also only take clicks on their name and bars, not the empty space around them.

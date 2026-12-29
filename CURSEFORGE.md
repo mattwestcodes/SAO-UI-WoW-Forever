@@ -1,34 +1,17 @@
 # CurseForge project page (draft — paste into the project's description)
 
 <!-- WHATS-NEW:START -->
-## What's new in v1.6.4
+## What's new in v1.6.5
 
 ### Fixes
-- **Fixed: parts of the screen becoming unclickable in dungeons.**
-- Nameplate HP % no longer lags about half a second behind.
-- Cast bars no longer end early when you press another spell during a cast.
-- Threat: mobs stunned or charged at the pull no longer show as someone else's; arrows and the % now simply mean "it's on you".
-- Raid frames show shields and incoming heals straight away.
-- The RARE tag no longer sticks to normal mobs after a rare.
-- ...and 1 more (full list in the changelog)
+- Rare markers no longer get stuck on normal mobs or players after a rare's nameplate is reused.
+- The RARE tag and the rare SYSTEM NOTICE are much easier to read (plain font, no heavy outline).
 
 ### New
-- New tabbed settings window (General, Unit Frames, Nameplates, Windows, Extras) with on/off switches and descriptions.
-- Minimap button (left-click settings, right-click lock/unlock) and an in-game "What's new" changelog.
-- Flight timer: destination, time left and progress while flying.
-- Movable SAO player cast bar, and a seconds-left counter on every cast bar.
-- Rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional on-screen SYSTEM NOTICE and chime.
-- Slim power bar under enemy nameplates for mobs that use mana, rage, energy and so on.
-- ...and 3 more (full list in the changelog)
-
-### Changes
-- Health and mana numbers show two decimals (e.g. 2.87K); percentages stay whole numbers.
-- Bigger, centred health bars; taller damage meter bars; a bigger cast bar with a lighter border.
-- Loot rolls say why when you can only Pass (for example a unique item you already carry).
+- Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
 
 ### New commands
-- `/sao flight`, `/sao castbar`, `/sao casttime`, `/sao platemana`, `/sao minimap`, `/sao changelog` (or `/sao news`), `/sao rarenotice`, `/sao raresound`, `/sao font on|off`.
-- `/sao under` lists every frame under the cursor, to track down anything blocking clicks.
+- `/sao leader`
 
 *Full changelog: the Files tab here, or in game via the minimap button > What's new.*
 

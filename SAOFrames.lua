@@ -1737,6 +1737,86 @@ local function UpdateRole(f, u)
     icon:Show()
 end
 
+-- Group leader crown / raid assistant flag on player, target, focus, party and raid
+-- frames (not plates or target-of-target). Textures only, so it's fine in combat.
+-- ns fields rather than locals: the main chunk is close to Lua's 200-local limit.
+do
+ns.leaderHolders = {}
+ns.LEADER_TEX = "Interface\\GroupFrame\\UI-Group-LeaderIcon"
+ns.ASSIST_TEX = "Interface\\GroupFrame\\UI-Group-AssistantIcon"
+
+-- nameRight: where the right-aligned name ends (frame x) on big frames; the icon then
+-- sits just left of the name's text. Raid buttons (nil): on the top-left corner.
+function ns.AddLeaderIcon(f, size, nameRight)
+    local layer = CreateFrame("Frame", nil, f)
+    layer:SetAllPoints(f)
+    layer:SetFrameLevel(f:GetFrameLevel() + 16)
+    local icon = layer:CreateTexture(nil, "OVERLAY", nil, 7)
+    icon:SetSize(size, size)
+    if not nameRight then icon:SetPoint("TOPLEFT", f, "TOPLEFT", -2, 3) end
+    icon:Hide()
+    f.leaderIcon, f.leaderNameRight = icon, nameRight
+    ns.leaderHolders[#ns.leaderHolders + 1] = f
+end
+
+-- Big frames: left of the name's actual text; a long, wrapped or hidden name pushes it
+-- to the frame's top-left corner instead.
+function ns.PlaceLeader(f)
+    local right, icon = f.leaderNameRight, f.leaderIcon
+    if not right then return end
+    local ok, w = pcall(f.name.GetStringWidth, f.name)
+    if not ok or IsSecret(w) or type(w) ~= "number" then w = nil end
+    icon:ClearAllPoints()
+    if w and right - w >= 20 then
+        icon:SetPoint("RIGHT", f.name, "RIGHT", -(w + 3), 0)
+    else
+        icon:SetPoint("CENTER", f, "TOPLEFT", 4, -3)
+    end
+end
+
+function ns.UpdateLeader(f)
+    local icon = f.leaderIcon
+    if not icon then return end
+    local u = f.unit
+    -- previews (unlocked party frames show "player") never get a made-up crown
+    if db.leaderIcon == false or f.preview or not u or not UnitIsGroupLeader
+        or not (IsInGroup and Plain(IsInGroup())) then
+        icon:Hide() return
+    end
+    local ok, lead = pcall(UnitIsGroupLeader, u)
+    if not ok then icon:Hide() return end
+    local tex, secret, flag
+    if IsSecret(lead) then
+        tex, secret, flag = ns.LEADER_TEX, true, lead
+    elseif lead then
+        tex = ns.LEADER_TEX
+    elseif UnitIsGroupAssistant and IsInRaid and Plain(IsInRaid()) then
+        local okA, asst = pcall(UnitIsGroupAssistant, u)
+        if okA and IsSecret(asst) then tex, secret, flag = ns.ASSIST_TEX, true, asst
+        elseif okA and asst then tex = ns.ASSIST_TEX end
+    end
+    if not tex then icon:Hide() return end
+    icon:SetTexture(tex)
+    if secret then
+        -- hidden yes/no: the game sets the alpha from it, no comparison needed
+        if not (icon.SetAlphaFromBoolean and pcall(icon.SetAlphaFromBoolean, icon, flag, 1, 0)) then
+            icon:Hide() return
+        end
+    else
+        icon:SetAlpha(1)
+    end
+    ns.PlaceLeader(f)
+    icon:Show()
+end
+
+-- PARTY_LEADER_CHANGED and /sao leader (roster changes already run UpdateFrame).
+function ns.RefreshLeaders()
+    for _, f in ipairs(ns.leaderHolders) do
+        if f:IsShown() then ns.UpdateLeader(f) else f.leaderIcon:Hide() end
+    end
+end
+end -- leader / assist
+
 -- Put the left aggro arrow just left of the name's actual text.
 local function PlaceLeftSpike(f)
     if not f.spikeHugsName then return end
@@ -2042,6 +2122,7 @@ local function UpdateFrame(f)
     UpdateRaidMark(f, u)
     Extras.UpdateGuild(f, u)
     UpdateRole(f, u)
+    ns.UpdateLeader(f)
     UpdatePower(f)
     UpdateAuras(f)
 end
@@ -2574,6 +2655,8 @@ local function CreateUnitFrame(cfg, parent)
 
     -- "96 / 100   96%   LV: 27" under the bar's right side.
     AddRaidMark(f, 22, "BOTTOMRIGHT", f.bar, "TOPLEFT", -6, 4) -- raid marker above the name (the cast bar sits above the bar)
+    -- leader crown just left of the name's text (the name ends left of the role icon on party)
+    ns.AddLeaderIcon(f, 14, cfg.party and (BAR_X - 23) or (BAR_X - 6))
 
     f.lv = f:CreateFontString(nil, "OVERLAY")
     SetFont(f.lv, 12)
@@ -3438,6 +3521,7 @@ local function StyleRaidButton(b)
     AddPowerBar(b, 1, -RAID_BAR_H - 1, 80, 4)
     AddReadyCheck(b, 18, "CENTER") -- right on top of the raid member
     AddRaidMark(b, 13, "TOPRIGHT", b, "TOPRIGHT", -6, -2)
+    ns.AddLeaderIcon(b, 10) -- leader / assist on the top-left corner, over the role icon's edge
     AddDebuffs(b, DEBUFFS.raid, false)
     AttachAuraContainers(b, {
         { kind = "debuffs", size = 12, max = 4, timer = false, point = { "TOPLEFT", b, "TOPLEFT", 5, -39 } },
@@ -4005,6 +4089,7 @@ local function Help()
     print("  /sao heals   - show incoming heals on health bars (now " .. (db.healPredict and "on" or "off") .. ")")
     print("  /sao absorbs - show shields (absorbs) on health bars (now " .. (db.absorbs and "on" or "off") .. ")")
     print("  /sao guilds  - <Guild> under player names (now " .. (db.guildNames ~= false and "on" or "off") .. ");  /sao restz - floating Z's while resting")
+    print("  /sao leader  - crown on the group leader, flag on raid assistants (now " .. (db.leaderIcon ~= false and "on" or "off") .. ")")
     print("  /sao elite   - gold/silver/red borders on elite, rare and boss enemies (now " .. (db.eliteBorders and "on" or "off") .. ")")
     print("  /sao threatbars  - color enemy health bars by threat in combat (now " .. (db.threatBars and "on" or "off") .. ")")
     print("  /sao dungeonplates - dungeon friendly plates: class colours, no realm names (now " .. (db.dungeonFriendlyStyle ~= false and "on" or "off") .. ")")
@@ -4126,7 +4211,7 @@ local function HandleCommand(msg)
         errors = true, meter = true, meterdebug = true, social = true, changelog = true, news = true,
         minimap = true, casttime = true, rarenotice = true, raresound = true, flight = true,
         mouse = true, clicks = true, blockers = true, under = true, hplag = true, smooth = true,
-        threat = true, clearerrors = true, meterreset = true } -- "blockers fix" is refused in combat below
+        threat = true, clearerrors = true, meterreset = true, leader = true } -- "blockers fix" is refused in combat below
     if not combatOK[cmd] and InCombatLockdown() then
         Print("can't change frames in combat.")
         return
@@ -4287,6 +4372,10 @@ local function HandleCommand(msg)
         UpdateAll()
         for _, pl in pairs(plateByUnit) do UpdatePlate(pl) end
         Print("guild names " .. (db.guildNames and "on." or "off."))
+    elseif cmd == "leader" then
+        db.leaderIcon = db.leaderIcon == false
+        ns.RefreshLeaders()
+        Print("leader / assist markers " .. (db.leaderIcon and "on." or "off."))
     elseif cmd == "restz" then
         db.restZ = db.restZ == false
         if Extras.UpdateRestZ then Extras.UpdateRestZ() end
@@ -5001,6 +5090,7 @@ local function Init()
     watcher:RegisterEvent("PLAYER_REGEN_DISABLED")
     watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
     watcher:RegisterEvent("GROUP_ROSTER_UPDATE")
+    watcher:RegisterEvent("PARTY_LEADER_CHANGED")
     watcher:RegisterEvent("UI_SCALE_CHANGED")
     watcher:RegisterEvent("DISPLAY_SIZE_CHANGED")
     watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -5008,6 +5098,8 @@ local function Init()
     watcher:SetScript("OnEvent", function(_, event)
         if event == "UNIT_AURA" then
             RefreshTankBuffCache()
+        elseif event == "PARTY_LEADER_CHANGED" then
+            ns.RefreshLeaders()
         elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
             UpdateGrid()
         elseif event == "PLAYER_REGEN_DISABLED" then

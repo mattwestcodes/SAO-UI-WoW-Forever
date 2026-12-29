@@ -1,6 +1,15 @@
 -- Generated from CHANGELOG.md by tools/make_changelog.py - do not edit by hand.
 local _, ns = ...
 ns.CHANGELOG_TEXT = [=[
+|cff66d9ffv1.6.5|r
+|cffffffffFIXES|r
+  • Rare markers no longer get stuck on normal mobs or players after a rare's nameplate is reused.
+  • The RARE tag and the rare SYSTEM NOTICE are much easier to read (plain font, no heavy outline).
+|cffffffffNEW|r
+  • Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
+|cffffffffNEW COMMANDS|r
+  • |cffffd27f/sao leader|r
+
 |cff66d9ffv1.6.4|r
 |cffffffffFIXES|r
   • |cffffffffFixed: parts of the screen becoming unclickable in dungeons.|r Blizzard's empty loot-roll holder above the action bars and its hidden damage meter rows kept catching clicks after group loot and fights; both are now click-through. Party frames also only take clicks on their name and bars, not the empty space around them.

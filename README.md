@@ -52,6 +52,7 @@ changelog any time.
 - `/sao bg` – toggle a dark panel behind player/target/party (off by default)
 - `/sao raidpower` – raid power bars for healers only (default) or everyone
 - `/sao targetdebuffs` – enemy target: only your debuffs (default) or all
+- `/sao leader` – crown on the party/raid leader and assist marker on raid assists (on by default)
 - `/sao blizz` – toggle hiding Blizzard's own unit and raid frames (reloads the UI).
 - `/sao raidtools` – show/hide Blizzard's raid tools tab on the left edge (markers, ready check);
   hidden by default (reloads the UI)
@@ -130,6 +131,8 @@ target frame.
 ## Roles
 Party members show a tank / healer / DPS icon next to their name (from the role they picked);
 raid frames show a small one too.
+The party or raid leader gets a crown on their player/target/focus/party/raid frame, and raid assistants
+get Blizzard's assist marker (`/sao leader` turns both off).
 
 ## Names
 Players show their first name and surname (stacked on two lines on the big frames), in bold.

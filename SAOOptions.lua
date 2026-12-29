@@ -490,6 +490,8 @@ local function BuildUnitFrames(p)
         Saved("guildNames", true), Cmd("guilds"))
     Toggle(p, "Floating Z's while resting", "Little Z's drift over your frame in inns and cities",
         Saved("restZ", true), Cmd("restz"))
+    Toggle(p, "Leader & assist markers", "Crown on the party/raid leader, flag on raid assists",
+        Saved("leaderIcon", true), Cmd("leader"))
     Toggle(p, "Elite / rare / boss borders", "Gold, silver and red borders for tougher enemies",
         Saved("eliteBorders"), Cmd("elite"))
     Toggle(p, "Color enemy levels by difficulty", "Gray, green, white, orange or red by how hard the enemy is",
