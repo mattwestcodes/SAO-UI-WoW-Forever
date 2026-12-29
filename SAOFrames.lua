@@ -1809,7 +1809,7 @@ local DIAMOND_SILVER, DIAMOND_GOLD = { 0.88, 0.92, 0.98 }, { 1, 0.82, 0.3 }
 local function RareDecor(f, kind)
     local d = f.rareDecor
     if not kind then
-        if d and d.shown then
+        if d then -- hide even if the last draw didn't finish (d.shown never set)
             d.left:Hide(); d.right:Hide(); d.tag:Hide()
             if d.namePoint then
                 f.name:ClearAllPoints()
@@ -1834,6 +1834,7 @@ local function RareDecor(f, kind)
             t:SetColorTexture(1, 1, 1, 1)
             t:SetSize(7, 7)
             if t.SetRotation then t:SetRotation(math.rad(45)) end
+            t:Hide() -- shown only once the whole decor is placed
             return t
         end
         d.left = Diamond()
@@ -1845,6 +1846,7 @@ local function RareDecor(f, kind)
             d.right:SetPoint("CENTER", f.bar, "TOPRIGHT", -1, midY)
         end
         d.tag = CreateFrame("Frame", nil, f)
+        d.tag:Hide()
         d.tag:EnableMouse(false)
         d.tag:SetFrameLevel(f.bar:GetFrameLevel() + 4)
         d.tag.bg = d.tag:CreateTexture(nil, "BACKGROUND")
@@ -1974,8 +1976,10 @@ end
 UpdateClassification = function(f, u)
     if not f.eliteEdge then return end
     local style, rare, unknown
+    local isPlayer = UnitIsPlayer(u) -- may be secret: then treat it as a player (never a rare)
+    isPlayer = IsSecret(isPlayer) or isPlayer == true
     if (f.kind == "enemy" or f.kind == "tot") and not f.preview
-        and not Plain(UnitIsPlayer(u)) and CanAttack(u) then -- enemies only (not friendly elite guards)
+        and not isPlayer and CanAttack(u) then -- enemies only (not friendly elite guards)
         local ok, cls = pcall(UnitClassification, u)
         unknown = not ok or IsSecret(cls) -- hidden right now: keep the rare decor as it is
         cls = ok and Plain(cls) or nil
@@ -3055,6 +3059,8 @@ local function OnPlateAdded(unit)
     -- invisible until this unit's data has been drawn (UpdatePlate fades it in).
     f.name:SetText(""); f.hp:SetText(""); f.levelText:SetText("")
     if f.threatText then f.threatText:Hide() end
+    if f.rareDecor then pcall(RareDecor, f, nil) end
+    f.rareAnnounced = nil
     f:SetAlpha(0)
     f:Show()
     HideBlizzardPlateArt(f)
