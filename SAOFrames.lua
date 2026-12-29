@@ -361,6 +361,23 @@ local function AddBar(f, x, y, w, h, prefix, chip, glowMargin)
     over:AddMaskTexture(amask)
     over:SetAlpha(0)
     f.overAbsorb = over
+    -- Shield bigger than the missing health: the whole shield drawn from the bar's right
+    -- end leftward, over the health (lighter, so the health still shows through). Child
+    -- of the shield layer, so hiding that hides this too.
+    local ov = CreateFrame("StatusBar", nil, absorb)
+    ov:SetFrameLevel(bar:GetFrameLevel() + 1)
+    ov:SetAllPoints(bar)
+    ov:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+    ov:SetStatusBarColor(0.75, 0.92, 1, 0.42)
+    if ov.SetReverseFill then ov:SetReverseFill(true) end
+    ov:SetMinMaxValues(0, 1)
+    ov:SetValue(0)
+    local omask = ov:CreateMaskTexture()
+    omask:SetAllPoints(bar)
+    omask:SetTexture(MEDIA .. prefix .. "Mask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    ov:GetStatusBarTexture():AddMaskTexture(omask)
+    ov:SetAlpha(0)
+    f.absorbOver = ov
 
     -- Text inside the bar lives on its own layer above the heal overlay.
     local textLayer = CreateFrame("Frame", nil, bar)
@@ -1454,12 +1471,35 @@ UpdateAbsorb = function(f, u, max)
         ab:Hide(); f.overAbsorb:SetAlpha(0) return
     end
     ab:Show()
+    -- Full shield over the health when it doesn't fit in the missing health. The total
+    -- (unclamped) amount sizes it; the clamped yes/no decides which layer shows.
+    local ov, abTex = f.absorbOver, ab:GetStatusBarTexture()
+    local total = amt
+    if UnitGetTotalAbsorbs then
+        local okT, t = pcall(UnitGetTotalAbsorbs, u)
+        if okT and (IsSecret(t) or type(t) == "number") then total = t end
+    end
+    if clamped == nil and not IsSecret(total) and not IsSecret(max) and type(max) == "number" then
+        local cur = UnitHealth(u) -- no calculator answer: work it out when everything is plain
+        if not IsSecret(cur) and type(cur) == "number" then clamped = total > (max - cur) end
+    end
+    local overOK = ov and pcall(ov.SetMinMaxValues, ov, 0, max) and pcall(ov.SetValue, ov, total)
     if IsSecret(clamped) then
         if not (f.overAbsorb.SetAlphaFromBoolean and pcall(f.overAbsorb.SetAlphaFromBoolean, f.overAbsorb, clamped, 1, 0)) then
             f.overAbsorb:SetAlpha(0)
         end
+        local okO = overOK and ov.SetAlphaFromBoolean and pcall(ov.SetAlphaFromBoolean, ov, clamped, 1, 0)
+        if not okO then
+            if ov then ov:SetAlpha(0) end
+            abTex:SetAlpha(1)
+        elseif abTex.SetAlphaFromBoolean then
+            pcall(abTex.SetAlphaFromBoolean, abTex, clamped, 0, 1) -- overlay covers that part
+        end
     else
-        f.overAbsorb:SetAlpha(clamped == true and 1 or 0)
+        local on = clamped == true
+        f.overAbsorb:SetAlpha(on and 1 or 0)
+        if ov then ov:SetAlpha((on and overOK) and 1 or 0) end
+        abTex:SetAlpha((on and overOK) and 0 or 1)
     end
 end
 
