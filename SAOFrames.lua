@@ -2002,7 +2002,10 @@ UpdateClassification = function(f, u)
         f.barBorder:SetVertexColor(0.88, 0.92, 0.96, 0.95)
     end
     f.eliteStyled = style ~= nil
-    if f.kind == "enemy" and f.name and f.bar and not unknown then
+    -- Only enemies get decor, but every kind can clear it (a plate that showed a rare can
+    -- be handed to a neutral or friendly unit).
+    if f.kind ~= "enemy" then rare = nil end
+    if f.name and f.bar and (not unknown or f.kind ~= "enemy") then
         local okD, errD = pcall(RareDecor, f, rare)
         if not okD then LogError("rare decor: " .. tostring(errD)) end
         if rare and f.isPlate and not Plain(UnitIsDeadOrGhost(u)) and f.rareAnnounced ~= u then
