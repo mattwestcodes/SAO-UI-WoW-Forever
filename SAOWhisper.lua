@@ -222,6 +222,18 @@ ev:RegisterEvent("CHAT_MSG_WHISPER")
 ev:RegisterEvent("CHAT_MSG_BN_WHISPER")
 ev:SetScript("OnEvent", function(_, event, message, sender, _, _, _, flag, _, _, _, _, _, guid)
     if not IsEnabled() then return end
+    -- honour chat filters (spam / gold-seller blockers): a filtered whisper gets no card.
+    -- Only with plain values - a filter could error on hidden ones.
+    if not IsSecret(message) and not IsSecret(sender) then
+        local getF = (ChatFrameUtil and ChatFrameUtil.GetMessageEventFilters) or ChatFrame_GetMessageEventFilters
+        local okF, filters = pcall(getF or function() end, event)
+        if okF and type(filters) == "table" then
+            for _, filter in ipairs(filters) do
+                local okR, blocked = pcall(filter, DEFAULT_CHAT_FRAME, event, message, sender)
+                if okR and blocked == true then return end
+            end
+        end
+    end
     local ok, err
     if event == "CHAT_MSG_BN_WHISPER" then
         ok, err = pcall(Show, "bn", sender, message, nil, nil)

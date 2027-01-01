@@ -170,7 +170,11 @@ local MENU = {
             Try("Convert to raid", PartyInfo("ConvertToRaid") or ConvertToRaid)
         end },
         { label = "Party chat", icon = "Whisper", test = NeedGroup, run = function()
-            OpenChatLine(InRaid() and "/raid " or "/p ")
+            -- LFG / instance-only groups use /i; /p would say "You aren't in a party"
+            local instanceOnly = IsInGroup and LE_PARTY_CATEGORY_INSTANCE and LE_PARTY_CATEGORY_HOME
+                and Yes(function() return IsInGroup(LE_PARTY_CATEGORY_INSTANCE) end)
+                and not Yes(function() return IsInGroup(LE_PARTY_CATEGORY_HOME) end)
+            OpenChatLine(InRaid() and "/raid " or instanceOnly and "/i " or "/p ")
         end },
     } },
     { label = "Friend", icon = "Friend", items = {

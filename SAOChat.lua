@@ -334,10 +334,12 @@ local function OnEditFocusLost(eb) if active then Try("edit focus", SetEditFocus
 
 local function SkinEditBox(eb)
     if not eb then return end
+    -- strip every time (Strip records the original look once): turning the skin off
+    -- restores Blizzard's art, and it must go again when the skin comes back
+    local name = eb:GetName()
+    for _, k in ipairs(EDIT_PARTS) do Strip(name and _G[name .. k]) end
+    Strip(eb.focusLeft); Strip(eb.focusMid); Strip(eb.focusRight)
     if not editParts[eb] then
-        local name = eb:GetName()
-        for _, k in ipairs(EDIT_PARTS) do Strip(name and _G[name .. k]) end
-        Strip(eb.focusLeft); Strip(eb.focusMid); Strip(eb.focusRight)
         local p = {}
         p.fill, p.border = MakePanel(eb, "BACKGROUND", -6)
         SetPanelPoints(p.fill, p.border, eb, 3, -4, -3, 4)

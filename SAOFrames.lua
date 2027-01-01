@@ -1402,6 +1402,9 @@ local function GetCalc()
                 healCalc = c
                 if c.SetIncomingHealClampMode then pcall(c.SetIncomingHealClampMode, c, 0) end -- missing health
                 if c.SetIncomingHealOverflowPercent then pcall(c.SetIncomingHealOverflowPercent, c, 0) end
+                -- shields clamp to the health still missing after heals, so "clamped" means
+                -- "bigger than the missing health" (drives the over-health shield layer)
+                if c.SetDamageAbsorbClampMode then pcall(c.SetDamageAbsorbClampMode, c, 0) end
             end
         end
     end
@@ -1472,9 +1475,10 @@ UpdateAbsorb = function(f, u, max)
         local ok, a, c = pcall(healCalc.GetDamageAbsorbs, healCalc)
         if ok then amt, clamped = a, c end
     end
+    local fromTotal -- amt came straight from UnitGetTotalAbsorbs (unclamped)
     if not IsSecret(amt) and amt == nil and UnitGetTotalAbsorbs then
         local ok, a = pcall(UnitGetTotalAbsorbs, u)
-        if ok then amt = a end
+        if ok then amt, fromTotal = a, true end
     end
     if not IsSecret(amt) and type(amt) ~= "number" then ab:Hide(); f.overAbsorb:SetAlpha(0) return end
     if not pcall(ab.SetMinMaxValues, ab, 0, max) or not pcall(ab.SetValue, ab, amt) then
@@ -1485,11 +1489,13 @@ UpdateAbsorb = function(f, u, max)
     -- (unclamped) amount sizes it; the clamped yes/no decides which layer shows.
     local ov, abTex = f.absorbOver, ab:GetStatusBarTexture()
     local total = amt
-    if UnitGetTotalAbsorbs then
+    if UnitGetTotalAbsorbs and not fromTotal then
         local okT, t = pcall(UnitGetTotalAbsorbs, u)
         if okT and (IsSecret(t) or type(t) == "number") then total = t end
     end
-    if clamped == nil and not IsSecret(total) and not IsSecret(max) and type(max) == "number" then
+    -- (clamped may be secret: test it for nil only when it's plain)
+    if not IsSecret(clamped) and clamped == nil and not IsSecret(total) and not IsSecret(max)
+        and type(total) == "number" and type(max) == "number" then
         local cur = UnitHealth(u) -- no calculator answer: work it out when everything is plain
         if not IsSecret(cur) and type(cur) == "number" then clamped = total > (max - cur) end
     end
@@ -1924,6 +1930,11 @@ function ns.UpdateLeader(f)
     local tex, secret, flag
     if IsSecret(lead) then
         tex, secret, flag = ns.LEADER_TEX, true, lead
+        -- a known assistant can't be the leader: show their flag instead of a hidden crown
+        if UnitIsGroupAssistant and IsInRaid and Plain(IsInRaid()) then
+            local okA, asst = pcall(UnitIsGroupAssistant, u)
+            if okA and not IsSecret(asst) and asst then tex, secret, flag = ns.ASSIST_TEX, nil, nil end
+        end
     elseif lead then
         tex = ns.LEADER_TEX
     elseif UnitIsGroupAssistant and IsInRaid and Plain(IsInRaid()) then
@@ -2185,40 +2196,48 @@ local function RareNotice(u, kind)
         -- where the notice settles, is only shown out of combat, and hides on
         -- PLAYER_REGEN_DISABLED (which fires just before lockdown), so it can never linger
         -- as an invisible click-catcher.
-        local btn = CreateFrame("Button", "SAOFrames_RareNoticeButton", UIParent, "SecureActionButtonTemplate")
-        btn:SetSize(280, 58)
-        btn:SetPoint("TOP", UIParent, "TOP", 0, -110)
-        btn:SetFrameStrata("HIGH")
-        btn:RegisterForClicks("AnyUp", "AnyDown")
-        btn:Hide()
-        btn:SetScript("PostClick", function(self)
-            -- skull the new target if it is the rare and isn't skulled yet
-            local ok, same = pcall(function()
-                if self.rareName then return Plain(UnitName("target")) == self.rareName end
-                return self.rareUnit and Plain(UnitIsUnit("target", self.rareUnit)) == true
+        -- The secure button is built lazily by Arm(), which only runs out of combat:
+        -- creating / sizing a protected frame during lockdown is blocked.
+        local btn
+        local function EnsureButton()
+            if btn then return btn end
+            btn = CreateFrame("Button", "SAOFrames_RareNoticeButton", UIParent, "SecureActionButtonTemplate")
+            btn:SetSize(280, 58)
+            btn:SetPoint("TOP", UIParent, "TOP", 0, -110)
+            btn:SetFrameStrata("HIGH")
+            btn:RegisterForClicks("AnyUp", "AnyDown")
+            btn:Hide()
+            btn:SetScript("PostClick", function(self, _, down)
+                -- Registered for down AND up, but the secure action runs on only one of them
+                -- (ActionButtonUseKeyDown); act on that one, and skull once per notice:
+                -- setting the same marker twice clears it (and the index reads back hidden).
+                local useDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+                if (down and true or false) ~= (useDown and true or false) then return end
+                if self.skulled or not SetRaidTarget or not self.rareName then return end
+                local ok, same = pcall(function() return Plain(UnitName("target")) == self.rareName end)
+                if not (ok and same) then return end
+                local idx = GetRaidTargetIndex and Plain(GetRaidTargetIndex("target"))
+                if idx ~= 8 then pcall(SetRaidTarget, "target", 8) end
+                self.skulled = true
             end)
-            if not (ok and same) or not SetRaidTarget then return end
-            local idx = GetRaidTargetIndex and Plain(GetRaidTargetIndex("target"))
-            if idx ~= 8 then pcall(SetRaidTarget, "target", 8) end -- (setting 8 twice would clear it)
-        end)
-        notice.btn = btn
+            notice.btn = btn
+            return btn
+        end
         notice:HookScript("OnHide", function()
             notice.hint:Hide()
-            if not InCombatLockdown() then btn:Hide() end
+            if btn and not InCombatLockdown() then btn:Hide() end
         end)
         function notice.Arm()
-            if InCombatLockdown() or not notice:IsShown() or not notice.rareUnit then return end
+            if InCombatLockdown() or not notice:IsShown() then return end
+            -- Only by plain name: a nameplate token can point at another mob moments later.
             local name = notice.rareName
-            if name then
-                btn:SetAttribute("type1", "macro")
-                btn:SetAttribute("macrotext1", "/targetexact " .. name)
-            else -- name hidden: target the nameplate unit instead
-                btn:SetAttribute("type1", "target")
-                btn:SetAttribute("unit1", notice.rareUnit)
-                btn:SetAttribute("macrotext1", nil)
-            end
-            btn.rareName, btn.rareUnit = name, notice.rareUnit
-            btn:Show()
+            if not name then return end
+            local b = EnsureButton()
+            b:SetAttribute("type1", "macro")
+            b:SetAttribute("macrotext1", "/targetexact " .. name)
+            if b.rareName ~= name then b.skulled = nil end -- a new rare: skull it again
+            b.rareName = name
+            b:Show()
             notice.hint:Show()
         end
         local ev = CreateFrame("Frame")
@@ -2226,7 +2245,8 @@ local function RareNotice(u, kind)
         ev:RegisterEvent("PLAYER_REGEN_ENABLED")
         ev:SetScript("OnEvent", function(_, event)
             if event == "PLAYER_REGEN_DISABLED" then
-                btn:Hide(); notice.hint:Hide() -- still allowed: lockdown starts right after
+                if btn then btn:Hide() end -- still allowed: lockdown starts right after
+                notice.hint:Hide()
             else
                 notice.Arm() -- still on screen after combat: clickable again
             end
@@ -3124,7 +3144,7 @@ local function StopCast(f, interrupted)
     if f.unit then
         local infoFn = cb.channel and UnitChannelInfo or UnitCastingInfo
         local ok, still = pcall(infoFn, f.unit)
-        if ok and not IsSecret(still) and still ~= nil then return end
+        if ok and (IsSecret(still) or still ~= nil) then return end -- a hidden answer is still an answer
     end
     if interrupted then
         cb.plainTiming = false
@@ -3323,7 +3343,9 @@ local function UpdatePlate(f)
     local exists = UnitExists(f.unit)
     if not IsSecret(exists) and not exists then return end
     f.ready = true
-    UpdateFrame(f)
+    -- (own pcall: a failed draw must not leave the plate invisible at alpha 0)
+    local okF, errF = pcall(UpdateFrame, f)
+    if not okF then LogError("plate draw: " .. tostring(errF)) end
     PlateLevel(f, f.unit)
     PlateTargetHighlight(f)
     UpdateThreat(f)
@@ -3446,8 +3468,19 @@ local function ApplyFriendlyPlateCVars()
     if InCombatLockdown() then ns.plateCVarsPending = true return end -- applied on PLAYER_REGEN_ENABLED
     ns.plateCVarsPending = nil
     if not db.nameplates then return end
-    SetCVarSafe("nameplateShowFriends", db.friendlyPlates and "1" or "0")
-    SetCVarSafe("nameplateShowFriendlyNPCs", db.friendlyNPCs and "1" or "0")
+    -- Only write these while our option is on; after turning it off, write "0" back once
+    -- and then leave the player's own Blizzard setting alone (it used to be reset to 0
+    -- on every zone change even with our option off).
+    if db.friendlyPlates then
+        SetCVarSafe("nameplateShowFriends", "1"); ns.wroteFriends = true
+    elseif ns.wroteFriends then
+        SetCVarSafe("nameplateShowFriends", "0"); ns.wroteFriends = nil
+    end
+    if db.friendlyNPCs then
+        SetCVarSafe("nameplateShowFriendlyNPCs", "1"); ns.wroteFriendlyNPCs = true
+    elseif ns.wroteFriendlyNPCs then
+        SetCVarSafe("nameplateShowFriendlyNPCs", "0"); ns.wroteFriendlyNPCs = nil
+    end
     if db.friendlyPlates or db.friendlyNPCs then
         -- Health bars on friendly plates everywhere (not name-only). Inside dungeons/raids
         -- the game keeps friendly plates locked to its own default look, but they still
@@ -3934,7 +3967,7 @@ end
 -- A frame's rectangle in UIParent units (left, right, bottom, top, frame->UIParent ratio).
 local function Rect(fr)
     local ok, l, b, w, h = pcall(fr.GetRect, fr)
-    if not ok or not l or IsSecret(l) or IsSecret(w) then return end
+    if not ok or IsSecret(l) or IsSecret(w) or not l then return end
     local ratio = fr:GetEffectiveScale() / UIParent:GetEffectiveScale()
     return l * ratio, (l + w) * ratio, b * ratio, (b + h) * ratio, ratio
 end
@@ -5037,6 +5070,10 @@ local function HandleCommand(msg)
         Print("rare notice chime " .. (db.rareSound and "on." or "off."))
     elseif cmd == "casttime" then
         db.castTimer = db.castTimer == false
+        -- apply to casts already in progress, not only the next one
+        for _, fr in ipairs({ frames.target, frames.focus, ns.playerCastFrame }) do
+            if fr and fr.cast then pcall(CheckCasting, fr) end
+        end
         Print("cast bar seconds counter " .. (db.castTimer and "on." or "off."))
     elseif cmd == "castbar" then
         local nextMode = { sao = "blizzard", blizzard = "none", none = "sao" }
@@ -5761,7 +5798,8 @@ local function Init()
     function ns.QuarterTick()
         if ns.plateHolders then
             for h, owner in pairs(ns.plateHolders) do
-                if h:IsShown() and (not owner.unit or not owner:IsVisible()) then
+                local okV, vis = pcall(owner.IsVisible, owner)
+                if h:IsShown() and (not owner.unit or not okV or IsSecret(vis) or not vis) then
                     pcall(SetContainerUnit, h, nil)
                     h:Hide()
                 end
@@ -5828,6 +5866,8 @@ local function Init()
         end)
     end
 
+    -- the minimap button's own login pass can miss the db on a first load deferred by combat
+    if ns.UpdateMinimapButton then pcall(ns.UpdateMinimapButton) end
 end
 
 local loader = CreateFrame("Frame")

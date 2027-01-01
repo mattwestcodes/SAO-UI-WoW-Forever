@@ -21,6 +21,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -58,7 +62,9 @@ jobs:
             echo "Triggered by tag ${GITHUB_REF_NAME}"
             echo "release=true" >> "$GITHUB_OUTPUT"
           elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            if [ "$(git rev-list -n1 "$TAG")" = "$(git rev-parse HEAD)" ]; then
+            # a re-run (or manual run) of a failed upload; a plain push alongside the tag is not
+            if [ "$(git rev-list -n1 "$TAG")" = "$(git rev-parse HEAD)" ] && \
+               { [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ] || [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; }; then
               echo "$TAG already points at this commit - retrying the upload."
               echo "release=true" >> "$GITHUB_OUTPUT"
             else

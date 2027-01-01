@@ -296,6 +296,10 @@ local function CreateButton(i)
         local ok, res = pcall(CreateFrame, "CheckButton", name, stance, "StanceButtonTemplate", i)
         if ok and res then
             b = res
+            -- fields Blizzard's bar sets on its own stance buttons (Quick Keybind mode,
+            -- HasAction) - plain writes on our own frame, out of combat
+            b.commandName = "SHAPESHIFTBUTTON" .. i
+            b.index = i
             d.icon = b.icon or _G[name .. "Icon"]
             d.cd = b.cooldown or _G[name .. "Cooldown"]
             d.hotkey = b.HotKey or _G[name .. "HotKey"]
@@ -438,11 +442,17 @@ local function ApplyBindings()
     bindingsPending = false
     local sig, list = {}, {}
     if StanceEnabled() and SetOverrideBindingClick and GetBindingKey then
+        -- Template buttons need no overrides: the game's own SHAPESHIFTBUTTONn binding
+        -- casts the form on key DOWN (an override click would fire on release). Only the
+        -- fallback buttons (template missing) get keys pointed at them.
         for i = 1, math.min(NumForms(), #buttons) do
-            local keys = { GetBindingKey("SHAPESHIFTBUTTON" .. i) }
-            for _, key in ipairs(keys) do
-                list[#list + 1] = { key, buttons[i]:GetName() }
-                sig[#sig + 1] = key .. "=" .. i
+            local bd = bdata[buttons[i]]
+            if bd and bd.fallback then
+                local keys = { GetBindingKey("SHAPESHIFTBUTTON" .. i) }
+                for _, key in ipairs(keys) do
+                    list[#list + 1] = { key, buttons[i]:GetName() }
+                    sig[#sig + 1] = key .. "=" .. i
+                end
             end
         end
     end
@@ -742,8 +752,13 @@ local function RefreshTotem()
         f:ClearAllPoints()
         f:SetPoint("TOPLEFT", totem, "TOPLEFT", PAD_X + (shown + k - 1) * (TOTEM_SIZE + TOTEM_GAP), -PAD_Y)
     end
-    if shown > 0 then
-        totem:SetWidth(PAD_X * 2 + shown * TOTEM_SIZE + (shown - 1) * TOTEM_GAP)
+    -- Slots whose "is up" answer is hidden still count for the panel (their own alpha comes
+    -- from that hidden answer): with Blizzard's TotemFrame parked, hiding the whole panel
+    -- would leave no totem display at all.
+    local slots = shown > 0 and shown or #unknown
+    if slots > 0 then
+        local n = shown > 0 and (shown + #unknown) or slots
+        totem:SetWidth(PAD_X * 2 + n * TOTEM_SIZE + (n - 1) * TOTEM_GAP)
         totem:Show()
     else
         totem:Hide()

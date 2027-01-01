@@ -541,9 +541,11 @@ local function Fill(d, info)
     d.subText = Plain(info.bop) and "Binds when picked up" or ""
     -- Can't Need or Greed (e.g. a unique item you already carry): say why on the dialog
     -- itself, not only in the button tooltip, so it doesn't look like the window is broken.
-    if not Allowed(info.canNeed) and not Allowed(info.canGreed) then
+    if not Allowed(info.canNeed) and not Allowed(info.canGreed) and Plain(info.canDE) ~= true then
         local why = ReasonText(info.reasonGreed, info.deSkill) or ReasonText(info.reasonNeed, info.deSkill)
-        d.subText = "|cffff6060" .. (why or "You can't roll on this item") .. " - Pass only|r"
+        if type(why) == "string" then why = why:gsub("%.%s*$", "") end
+        -- "Pass only" first: the line doesn't wrap, so a long reason gets cut, not the key words
+        d.subText = "|cffff6060Pass only: " .. (why or "you can't roll on this item") .. "|r"
     end
     d.header:SetText(d.headerText)
     d.sub:SetText(d.subText)
@@ -891,6 +893,15 @@ local function RegisterEvents()
     for _, e in ipairs({ "START_LOOT_ROLL", "CANCEL_LOOT_ROLL", "CANCEL_ALL_LOOT_ROLLS", "CONFIRM_LOOT_ROLL",
                          "CONFIRM_DISENCHANT_ROLL", "ADDON_LOADED" }) do
         pcall(events.RegisterEvent, events, e) -- unknown events error on some clients
+    end
+    -- Accepting Blizzard's bind-on-pickup popup sends the roll: close our dialog too
+    -- (it otherwise stayed open and clickable until the roll ended).
+    if hooksecurefunc and ConfirmLootRoll then
+        hooksecurefunc("ConfirmLootRoll", function(id)
+            id = Plain(id)
+            local d = id and byRoll[id]
+            if d then pcall(Release, d) end
+        end)
     end
 end
 

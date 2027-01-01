@@ -541,7 +541,7 @@ local function SkinIconButton(btn)
         for _, region in ipairs({ btn:GetRegions() }) do
             if region ~= icon and region.GetObjectType and region:GetObjectType() == "Texture"
                 and region ~= (btn.GetHighlightTexture and btn:GetHighlightTexture()) then
-                region:SetAlpha(0)
+                Kill(region) -- recorded, so turning the skin off brings the frame back
             end
         end
     end

@@ -418,8 +418,9 @@ local function BuildChrome(tf, ui)
         if spec.money then t:SetVertexColor(0.90, 0.92, 0.95) end
         ui.boxes[spec.key] = t
     end
-    -- Thin divider lines between the six item rows of each column.
-    for _, side in ipairs(SIDES) do
+    -- Thin divider lines between the six item rows of each column (real TradeFrame only:
+    -- the preview doesn't have Blizzard's item rows to anchor to).
+    for _, side in ipairs(tf == TradeFrame and SIDES or {}) do
         for i = 2, 6 do
             local item = G(side.prefix .. i)
             if item then

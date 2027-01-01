@@ -436,9 +436,14 @@ local function Update()
     if fightID then
         session = FetchSessionByID(fightID, meterType)
         if session == nil then
-            -- that fight is gone (reset, or rolled off the game's list): back to the current fight
-            mdb.session, sessionKey, fightID = "current", "current", nil
-            sessionType = SessionTypeOf(sessionKey)
+            -- back to the current fight only if that fight is really gone (reset, or rolled
+            -- off the game's list); a one-off lookup hiccup just shows "No data" this time
+            local stillListed = false
+            for _, e in ipairs(PastFights()) do if e.id == fightID then stillListed = true break end end
+            if not stillListed then
+                mdb.session, sessionKey, fightID = "current", "current", nil
+                sessionType = SessionTypeOf(sessionKey)
+            end
         end
     end
     if not fightID then session = FetchSession(sessionType, meterType) end
@@ -1192,8 +1197,9 @@ local function Fade(f)
         end
         faded[f] = true
         pcall(f.SetAlpha, f, 0)
-        if EditModeActive() then UnShrink(f) else Shrink(f) end
-        MouseOff(f)
+        local collapsed = false
+        if EditModeActive() then UnShrink(f) else collapsed = Shrink(f) == true end
+        if not collapsed then MouseOff(f) end -- a collapsed frame can't catch clicks: skip the walk
     elseif faded[f] then
         -- only undo our own fade; leave Blizzard's own opacity alone otherwise
         faded[f] = nil

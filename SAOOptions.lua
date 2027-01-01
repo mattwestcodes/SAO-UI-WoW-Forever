@@ -600,7 +600,11 @@ local function BuildWindows(p)
     ModToggle(p, "Damage / heal meter", "Small SAO panel with damage and healing done", "IsMeterShown", "meter")
     ModToggle(p, "SAO chat windows", "SAO-styled chat frames and tabs", "IsChatEnabled", "chat")
     ModToggle(p, "SAO social menu button", "Menu button for friends, guild and group", "IsSocialEnabled", "socialtoggle")
-    ModToggle(p, "SAO need / greed / pass rolls", "Roll on group loot in SAO-styled popups", "IsLootEnabled", "loot")
+    do -- reads the saved choice (what /sao loot flips), not "currently active"
+        local _, available = Module("IsLootEnabled")
+        Toggle(p, "SAO need / greed / pass rolls", "Roll on group loot in SAO-styled popups",
+            function() local fn = ns.LootWanted or ns.IsLootEnabled; return fn and fn() end, Cmd("loot"), available)
+    end
     ModToggle(p, "SAO loot window", "SAO window when you loot a corpse or chest", "IsLootWindowEnabled", "lootwindow", "lootWindow")
     ModToggle(p, "SAO trade window", "SAO-styled player-to-player trade window", "IsTradeEnabled", "trade")
     ModToggle(p, "SAO vendor (buy / sell) window", "SAO buy, sell and buyback window at vendors", "IsMerchantEnabled", "merchant")
