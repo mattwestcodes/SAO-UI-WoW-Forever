@@ -7,6 +7,7 @@ ns.CHANGELOG_TEXT = [=[
   • The RARE tag and the rare SYSTEM NOTICE are much easier to read (plain font, no heavy outline).
 |cffffffffNEW|r
   • Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
+  • Rare notice is clickable: click it to target the rare (when it's in range) and mark it with a skull. Works out of combat; if the rare shows up mid-fight, it becomes clickable once combat ends. The notice now stays up for 8 seconds.
   • Shields on healthy targets: when a shield is bigger than the missing health, the whole shield now shows over the health bar from the right end, so you can see how much is left.
 |cffffffffNEW COMMANDS|r
   • |cffffd27f/sao leader|r

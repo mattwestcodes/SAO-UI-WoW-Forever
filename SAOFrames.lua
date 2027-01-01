@@ -2067,13 +2067,72 @@ local function RareNotice(u, kind)
             if t < 0.25 then
                 self:SetAlpha(t / 0.25)
                 self:SetPoint("TOP", UIParent, "TOP", 0, -110 + (0.25 - t) * 24)
-            elseif t < 4.5 then
+            elseif t < 7.5 then
                 self:SetAlpha(1)
                 self:SetPoint("TOP", UIParent, "TOP", 0, -110)
-            elseif t < 5 then
-                self:SetAlpha((5 - t) / 0.5)
+            elseif t < 8 then
+                self:SetAlpha((8 - t) / 0.5)
             else
                 self:Hide()
+            end
+        end)
+        notice.hint = notice:CreateFontString(nil, "OVERLAY")
+        PlainFont(notice.hint, 9)
+        notice.hint:SetShadowOffset(0, 0)
+        notice.hint:SetTextColor(0.36, 0.4, 0.46)
+        notice.hint:SetPoint("TOPRIGHT", -10, -9)
+        notice.hint:SetText("CLICK: TARGET + SKULL")
+        notice.hint:Hide()
+
+        -- Click to target + skull: a secure button (targeting is protected). It is NOT a
+        -- child of the notice (that would lock the notice's slide/fade in combat); it sits
+        -- where the notice settles, is only shown out of combat, and hides on
+        -- PLAYER_REGEN_DISABLED (which fires just before lockdown), so it can never linger
+        -- as an invisible click-catcher.
+        local btn = CreateFrame("Button", "SAOFrames_RareNoticeButton", UIParent, "SecureActionButtonTemplate")
+        btn:SetSize(280, 58)
+        btn:SetPoint("TOP", UIParent, "TOP", 0, -110)
+        btn:SetFrameStrata("HIGH")
+        btn:RegisterForClicks("AnyUp", "AnyDown")
+        btn:Hide()
+        btn:SetScript("PostClick", function(self)
+            -- skull the new target if it is the rare and isn't skulled yet
+            local ok, same = pcall(function()
+                if self.rareName then return Plain(UnitName("target")) == self.rareName end
+                return self.rareUnit and Plain(UnitIsUnit("target", self.rareUnit)) == true
+            end)
+            if not (ok and same) or not SetRaidTarget then return end
+            local idx = GetRaidTargetIndex and Plain(GetRaidTargetIndex("target"))
+            if idx ~= 8 then pcall(SetRaidTarget, "target", 8) end -- (setting 8 twice would clear it)
+        end)
+        notice.btn = btn
+        notice:HookScript("OnHide", function()
+            notice.hint:Hide()
+            if not InCombatLockdown() then btn:Hide() end
+        end)
+        function notice.Arm()
+            if InCombatLockdown() or not notice:IsShown() or not notice.rareUnit then return end
+            local name = notice.rareName
+            if name then
+                btn:SetAttribute("type1", "macro")
+                btn:SetAttribute("macrotext1", "/targetexact " .. name)
+            else -- name hidden: target the nameplate unit instead
+                btn:SetAttribute("type1", "target")
+                btn:SetAttribute("unit1", notice.rareUnit)
+                btn:SetAttribute("macrotext1", nil)
+            end
+            btn.rareName, btn.rareUnit = name, notice.rareUnit
+            btn:Show()
+            notice.hint:Show()
+        end
+        local ev = CreateFrame("Frame")
+        ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+        ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+        ev:SetScript("OnEvent", function(_, event)
+            if event == "PLAYER_REGEN_DISABLED" then
+                btn:Hide(); notice.hint:Hide() -- still allowed: lockdown starts right after
+            else
+                notice.Arm() -- still on screen after combat: clickable again
             end
         end)
         notice:Hide()
@@ -2087,8 +2146,11 @@ local function RareNotice(u, kind)
         notice.sub:SetText("")
     end
     notice.shownAt = now
+    notice.rareUnit = u
+    notice.rareName = Plain(UnitName(u))
     notice:SetAlpha(0)
     notice:Show()
+    notice.Arm()
     if db.rareSound ~= false and PlaySound then
         pcall(PlaySound, SOUNDKIT and SOUNDKIT.MAP_PING or 3175, "SFX")
     end

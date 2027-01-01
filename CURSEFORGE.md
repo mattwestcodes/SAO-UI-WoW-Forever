@@ -9,6 +9,7 @@
 
 ### New
 - Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
+- Rare notice is clickable: click it to target the rare (when it's in range) and mark it with a skull.
 - Shields on healthy targets: when a shield is bigger than the missing health, the whole shield now shows over the health bar from the right end, so you can see how much is left.
 
 ### New commands
