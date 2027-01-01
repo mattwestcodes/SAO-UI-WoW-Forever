@@ -23,4 +23,6 @@ SAOChangelog.lua
 SAOMinimap.lua
 SAOFlightData.lua
 SAOFlight.lua
+SAOStance.lua
+SAOWhisper.lua
 SAOOptions.lua

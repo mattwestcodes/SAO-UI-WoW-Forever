@@ -26,7 +26,15 @@ local DEFAULTS = {
     threatBars = true,     -- enemy health bars take the threat color while you're in combat with them
     targetRed = true,      -- the enemy you have selected always shows a red bar
     plateMana = true,      -- slim mana bar under enemy nameplate health bars
-    playerCast = true,     -- SAO player cast bar (movable) instead of Blizzard's
+    playerCast = true,     -- old on/off key; db.playerCastMode ("sao"/"blizzard"/"none") replaces it (Init)
+    targetCast = true,     -- cast bar on the target frame
+    focusCast = true,      -- cast bar on the focus frame
+    factionIcon = true,    -- Alliance / Horde crest on player targets and focus
+    raceText = false,      -- race name next to that crest
+    raidSelf = true,       -- your own button in the raid frames
+    partySelf = false,     -- your own frame at the top of the party column
+    partyPets = false,     -- small pet bars under the party frames (/sao partypets)
+    raidPets = false,      -- raid pet buttons to the right of the raid groups (/sao raidpets)
     rareNotice = true,     -- "Rare enemy detected" system notice when a rare's nameplate appears
     rareSound = true,      -- chime with that notice
     eliteBorders = true,   -- gold / silver / red borders for elite, rare and boss enemies
@@ -980,7 +988,9 @@ local function FillRow(f, row, u, filter, diagKey)
     end
     -- Prune the icon cache to this row's auras, after SetAura has cached this pass's new
     -- icons (pruning first dropped them on frames with two rows).
-    if not scanErr and iconCache[u] then
+    -- (f.noCachePrune: a second frame for the same unit - the party column's "player" -
+    -- leaves the pruning to the main frame, which shows every row of that unit)
+    if not scanErr and iconCache[u] and not f.noCachePrune then
         local keep = {}
         for _, entry in ipairs(list) do
             if not IsSecret(entry.id) and iconCache[u][entry.id] then keep[entry.id] = iconCache[u][entry.id] end
@@ -1689,6 +1699,92 @@ function Extras.InitRestZ()
 end
 end -- extras
 
+-- Faction crest (and optional race name) on the target and focus frames, players only.
+-- It sits on the "LV" line under the bar's left end, below the power bar: the name column,
+-- raid mark, RARE tag, leader crown and guild line are all left of / above the bar, the
+-- power number is right of the power bar, and "LV" is at the bar's right end.
+-- Textures and a FontString only (no secure frames), so it updates fine in combat.
+do
+local CREST = {
+    Alliance = { atlas = { "UI-HUD-UnitFrame-Player-PVP-AllianceIcon", "poi-alliance" },
+                 tex = "Interface\\TargetingFrame\\UI-PVP-Alliance" },
+    Horde    = { atlas = { "UI-HUD-UnitFrame-Player-PVP-HordeIcon", "poi-horde" },
+                 tex = "Interface\\TargetingFrame\\UI-PVP-Horde" },
+}
+local SIZE = 14
+
+local function SetCrest(icon, faction)
+    if icon.faction == faction then return end
+    icon.faction = faction
+    local c = CREST[faction]
+    if C_Texture and C_Texture.GetAtlasInfo then
+        for _, a in ipairs(c.atlas) do
+            local ok, info = pcall(C_Texture.GetAtlasInfo, a)
+            if ok and type(info) == "table" and pcall(icon.SetAtlas, icon, a) then
+                local w, h = info.width, info.height
+                local wide = SIZE
+                if type(w) == "number" and type(h) == "number" and h > 0 then
+                    wide = math.max(SIZE - 4, math.min(SIZE + 4, math.floor(SIZE * w / h + 0.5)))
+                end
+                icon:SetSize(wide, SIZE)
+                return
+            end
+        end
+    end
+    -- the old PvP TGAs keep the crest in the top-left ~62% of a padded 64x64 canvas
+    icon:SetTexture(c.tex)
+    icon:SetTexCoord(0, 0.62, 0, 0.62)
+    icon:SetSize(SIZE, SIZE)
+end
+
+-- f.factionOK marks the frames that get it (target, focus). u: the unit shown.
+function ns.UpdateFaction(f, u)
+    if not (f.factionOK and f.bar) then return end
+    local faction, race
+    if u and UnitIsPlayer and Plain(UnitIsPlayer(u)) == true then -- secret = unknown: nothing
+        if db.factionIcon ~= false and UnitFactionGroup then
+            local ok, fg = pcall(UnitFactionGroup, u)
+            fg = ok and Plain(fg) or nil
+            if fg == "Alliance" or fg == "Horde" then faction = fg end
+        end
+        if db.raceText == true and UnitRace then
+            local ok, r = pcall(UnitRace, u)
+            if ok and (IsSecret(r) or (type(r) == "string" and r ~= "")) then race = r end
+        end
+    end
+    local icon, txt = f.factionIcon, f.raceText
+    if faction then
+        if not icon then
+            icon = f:CreateTexture(nil, "OVERLAY", nil, 6)
+            icon:SetPoint("TOPLEFT", f.bar, "TOPLEFT", 4, -38)
+            f.factionIcon = icon
+        end
+        SetCrest(icon, faction)
+        icon:Show()
+    elseif icon then
+        icon:Hide()
+    end
+    local hasRace = IsSecret(race) or race ~= nil
+    if hasRace and not txt then
+        txt = f:CreateFontString(nil, "OVERLAY")
+        SetFont(txt, 10)
+        txt:SetTextColor(0.72, 0.76, 0.82) -- muted, under the white name / LV text
+        txt:SetWordWrap(false)
+        txt:SetJustifyH("LEFT")
+        f.raceText = txt
+    end
+    if txt then
+        local shown = hasRace and pcall(txt.SetText, txt, race) or false
+        if shown then
+            txt:ClearAllPoints()
+            if faction then txt:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+            else txt:SetPoint("TOPLEFT", f.bar, "TOPLEFT", 6, -40) end
+        end
+        txt:SetShown(shown)
+    end
+end
+end -- faction / race
+
 -- Ready checks: a check / cross / "?" icon on party frames (next to the class chip)
 -- and centred on raid frames. Stays up for a few seconds after the check ends, with
 -- anyone who never answered shown as not ready.
@@ -2223,6 +2319,7 @@ local function UpdateFrame(f)
     UpdateClassification(f, u)
     UpdateRaidMark(f, u)
     Extras.UpdateGuild(f, u)
+    if f.factionOK then ns.UpdateFaction(f, u) end
     UpdateRole(f, u)
     ns.UpdateLeader(f)
     UpdatePower(f)
@@ -2715,7 +2812,7 @@ end
 local function CreateUnitFrame(cfg, parent)
     local f = CreateFrame("Button", "SAOFrames_" .. cfg.key, parent, "SecureUnitButtonTemplate")
     f.cfg, f.unit = cfg, cfg.unit
-    f.kind = cfg.unit == "player" and "player" or cfg.party and "group" or "enemy"
+    f.kind = cfg.party and "group" or cfg.unit == "player" and "player" or "enemy" -- (party-column "player" = group)
     f:SetSize(PANEL_W, PANEL_H)
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -2789,6 +2886,7 @@ local function CreateUnitFrame(cfg, parent)
         -- Aggro spikes either side of the frame, pulsing outward.
         AddSpikes(f, 44, 28, { "RIGHT", f.bar, "TOPLEFT", -(BAR_X - 12) - 10, -15 }, { "LEFT", f.badge, "RIGHT", 4, 0 }, 5)
         f.spikeHugsName = true
+        f.factionOK = true -- faction crest / race on the LV line (ns.UpdateFaction)
     end
     if not cfg.party then
         f.buffs = AddAuraRow(f, enemyStyle and BUFFS_TARGET or BUFFS, true, true)
@@ -2971,6 +3069,8 @@ end
 local function StartCast(f, channel)
     local cb, u = f.cast, f.unit
     if not cb or not u then return end
+    -- target / focus bars can be turned off (/sao targetcast, /sao focuscast)
+    if f.castKey and db[f.castKey] == false then cb:Hide() return end
     local name, tex, startMS, endMS, notInt, _
     if channel then
         name, _, tex, startMS, endMS, _, notInt = UnitChannelInfo(u)
@@ -3677,12 +3777,13 @@ local function CreateRaid()
             self:SetHeight(%d)
             self:SetAttribute("*type1", "target")
             self:SetAttribute("*type2", "togglemenu")
+            self:RegisterForClicks("AnyUp")
             self:GetParent():CallMethod("InitButton", self:GetName())
         ]]):format(RAID_W, RAID_H))
         h:SetAttribute("groupFilter", tostring(g)) -- before showRaid, in case the header is visible
         h:SetAttribute("showRaid", true)
         h:SetAttribute("showParty", false)
-        h:SetAttribute("showPlayer", true)
+        h:SetAttribute("showPlayer", db.raidSelf ~= false) -- (party-only attribute; see ns.ApplyRaidSelf)
         h:SetAttribute("point", "LEFT")
         h:SetAttribute("xOffset", RAID_GAP)
         -- One column of 5: caps the pre-spawn below at 5 buttons (without it a full
@@ -3698,6 +3799,63 @@ local function CreateRaid()
 
         RegisterAttributeDriver(h, "state-visibility", "[group:raid] show; hide")
         raidHeaders[g] = h
+    end
+end
+
+-- Your own button in the raid frames (db.raidSelf, /sao raidself). The headers' showPlayer
+-- attribute only works outside raids (and these headers only show in raids), so hiding
+-- yourself means listing everyone else by name, per group: nameList replaces groupFilter.
+-- Secure attributes: out of combat only. Roster changes during combat (someone joins or
+-- swaps groups) show once combat ends; hidden (secret) roster names = everyone is shown.
+function ns.ApplyRaidSelf()
+    if #raidHeaders == 0 then return end
+    if InCombatLockdown() then ns.raidSelfPending = true return end
+    ns.raidSelfPending = nil
+    local hide = db.raidSelf == false
+    local lists
+    if hide and IsInRaid and Plain(IsInRaid()) == true and GetRaidRosterInfo then
+        lists = {}
+        local me = Plain(UnitName("player"))
+        local n = Plain(GetNumGroupMembers()) or 0
+        for i = 1, n do
+            local name, _, sub = GetRaidRosterInfo(i)
+            name, sub = Plain(name), Plain(sub)
+            -- not loaded yet ("Unknown"): fall back for now; UNIT_NAME_UPDATE re-applies below
+            if type(name) ~= "string" or type(sub) ~= "number" or name == UNKNOWNOBJECT or name == "" then
+                lists = nil break
+            end
+            if name ~= me and Plain(UnitIsUnit("raid" .. i, "player")) ~= true then
+                lists[sub] = lists[sub] and (lists[sub] .. "," .. name) or name
+            end
+        end
+    end
+    for g, h in ipairs(raidHeaders) do
+        local want = (not hide and "1" or "0") .. "|" .. (lists and ("n:" .. (lists[g] or "")) or ("g:" .. g))
+        if h.saoSelfState ~= want then -- unchanged: skip (each SetAttribute re-lays out the header)
+            h.saoSelfState = want
+            h:SetAttribute("showPlayer", not hide)
+            -- order matters: groupFilter wins while it's set, so no step shows all groups at once
+            if lists then
+                h:SetAttribute("nameList", lists[g] or "")
+                h:SetAttribute("groupFilter", nil)
+            else
+                h:SetAttribute("groupFilter", tostring(g))
+                h:SetAttribute("nameList", nil)
+            end
+        end
+    end
+    ns.raidSelfFiltered = lists ~= nil
+    -- names that load late only fire UNIT_NAME_UPDATE: re-apply then (throttled)
+    if not ns.raidNameWatch then
+        local w = CreateFrame("Frame")
+        w:RegisterEvent("UNIT_NAME_UPDATE")
+        w:SetScript("OnEvent", function(_, _, unit)
+            if db.raidSelf ~= false or w.queued then return end
+            if IsSecret(unit) or type(unit) ~= "string" or not unit:find("^raid%d") then return end
+            w.queued = true
+            C_Timer.After(0.5, function() w.queued = nil; pcall(ns.ApplyRaidSelf) end)
+        end)
+        ns.raidNameWatch = w
     end
 end
 
@@ -3823,6 +3981,7 @@ local function AlignLines(mover)
     for _, fr in pairs(frames) do add(fr) end
     add(partyContainer); add(raidAnchor)
     for _, name in ipairs({ "SAOFramesMeter", "SAOFrames_SocialButton", "SAOFrames_LootAnchor", "SAOFrames_PlayerCast", "SAOFrames_FlightTimer" }) do add(_G[name]) end
+    for _, name in ipairs(ns.STANCE_FRAMES or {}) do add(_G[name]) end
     return xs, ys
 end
 
@@ -4006,6 +4165,9 @@ local function StopDrag(self)
 end
 
 ns.PLAYER_CAST_POINT = { "BOTTOM", "BOTTOM", 0, 210, ui = true }
+-- Space between party frames (frame units): wider while pet bars (db.partyPets) hang under
+-- each frame - 2 px gap + 20 px pet bar + 4 px before the next frame.
+function ns.PartyGap() return db.partyPets == true and 26 or 10 end
 -- Party hit boxes: with the background panel off, most of each 436x62 button is see-through,
 -- so shrink the clickable part to the name + health bar + power bar band (frame units):
 --   left   = the name column's left edge: it ends 23 px before the bar (role icon) and is BAR_X-35 wide -> 12
@@ -4019,8 +4181,8 @@ function ns.ApplyPartyHitRects()
     local l = (BAR_X - 23) - (BAR_X - 35)
     local r = PANEL_W - (BAR_X + BAR_W - 3 + 24)
     local t, b = -BAR_Y - 2, PANEL_H - (-BAR_Y + BAR_H)
-    for i = 1, 4 do
-        local f = frames["party" .. i]
+    for _, key in ipairs({ "partyself", "party1", "party2", "party3", "party4" }) do
+        local f = frames[key]
         if f then
             if db.background then pcall(f.SetHitRectInsets, f, 0, 0, 0, 0)
             else pcall(f.SetHitRectInsets, f, l, r, t, b) end
@@ -4038,14 +4200,15 @@ local function Layout()
     raidAnchor:SetScale(db.raidScale)
     ApplyPoint(raidAnchor, "raid", RAID_POINT)
     for _, h in ipairs(raidHeaders) do h:SetScale(db.raidScale) end
+    if ns.raidPetHeader then ns.raidPetHeader:SetScale(db.raidScale) end
     for _, cfg in ipairs(UNITS) do
         local f = frames[cfg.key]
         if cfg.party then
             f:ClearAllPoints()
             if cfg.party == 1 then
-                f:SetPoint("TOPLEFT", partyContainer, "TOPLEFT")
+                ns.AnchorPartyTop()
             else
-                f:SetPoint("TOPLEFT", frames["party" .. (cfg.party - 1)], "BOTTOMLEFT", 0, -10)
+                f:SetPoint("TOPLEFT", frames["party" .. (cfg.party - 1)], "BOTTOMLEFT", 0, -ns.PartyGap())
             end
         elseif cfg.tot then
             -- Above the target (over its cast bar), lined up with the bar's left edge, so
@@ -4067,6 +4230,9 @@ end
 local function ApplyBackground()
     for _, f in pairs(frames) do
         for _, t in ipairs(f.panel) do t:SetShown(db.background) end
+    end
+    for _, b in pairs(ns.partyPetButtons or {}) do
+        for _, t in ipairs(b.panel) do t:SetShown(db.background) end
     end
     ns.ApplyPartyHitRects()
 end
@@ -4100,14 +4266,270 @@ local function ApplyLock()
     for _, r in ipairs(raidAnchor.placeholder) do r:SetShown(not db.locked) end
     -- While unlocked, let drags on the raid block reach the placeholder underneath.
     for _, h in ipairs(raidHeaders) do h:SetAlpha(db.locked and 1 or 0.3) end
-    for _, b in ipairs(raidButtons) do b:EnableMouse(db.locked) end
+    if ns.raidPetHeader then ns.raidPetHeader:SetAlpha(db.locked and 1 or 0.3) end
+    for _, b in ipairs(raidButtons) do b:EnableMouse(db.locked) end -- (raid pet buttons too)
     UpdateGrid()
     if ns.MeterSetLocked then pcall(ns.MeterSetLocked, db.locked) end
     if ns.PlayerCastSetLocked then pcall(ns.PlayerCastSetLocked, db.locked) end
+    if ns.ApplyPartySelf then
+        local ok, err = pcall(ns.ApplyPartySelf)
+        if not ok then LogError("party self: " .. tostring(err)) end
+    end
     if ns.FlightSetLocked then pcall(ns.FlightSetLocked, db.locked) end
+    if ns.StanceSetLocked then pcall(ns.StanceSetLocked, db.locked) end
     if ns.SocialSetLocked then pcall(ns.SocialSetLocked, db.locked) end
     if ns.LootSetLocked then pcall(ns.LootSetLocked, db.locked) end
     UpdateAll()
+end
+
+-- Party column top: your own frame (db.partySelf) first, then party1..4 under it.
+-- Secure buttons: anchors only change out of combat (callers: Layout, ns.ApplyPartySelf).
+function ns.AnchorPartyTop()
+    local p1, me = frames.party1, db.partySelf == true and frames.partyself
+    if not p1 or InCombatLockdown() then return end
+    p1:ClearAllPoints()
+    if me then
+        me:ClearAllPoints()
+        me:SetPoint("TOPLEFT", partyContainer, "TOPLEFT")
+        p1:SetPoint("TOPLEFT", me, "BOTTOMLEFT", 0, -ns.PartyGap())
+    else
+        p1:SetPoint("TOPLEFT", partyContainer, "TOPLEFT")
+    end
+end
+
+-- Yourself at the top of the party column (db.partySelf, /sao partyself): a party-style SAO
+-- frame for "player" inside the party container (so it moves, scales and hides in raids
+-- with the column). Created on first use; shown by a state driver only while in a party.
+-- Secure frame: out of combat only (deferred to PLAYER_REGEN_ENABLED otherwise).
+function ns.ApplyPartySelf()
+    if not partyContainer then return end
+    if InCombatLockdown() then ns.partySelfPending = true return end
+    ns.partySelfPending = nil
+    local f = frames.partyself
+    if db.partySelf == true then
+        if not f then
+            f = CreateUnitFrame({ key = "partyself", unit = "player", party = 0 }, partyContainer)
+            f.noCachePrune = true -- the player frame owns the "player" icon cache
+            f:SetScript("OnDragStart", StartDrag) -- cfg.party: drags move the whole party column
+            f:SetScript("OnDragStop", StopDrag)
+            f.mover:SetScript("OnDragStart", function() StartDrag(f) end)
+            f.mover:SetScript("OnDragStop", function() StopDrag(f) end)
+            for _, t in ipairs(f.panel) do t:SetShown(db.background) end
+            f:Hide()
+        else
+            RegisterUnitEvents(f) -- (dropped while turned off)
+        end
+        f.mover:SetShown(not db.locked)
+        if db.locked then pcall(f.RegisterForDrag, f) else pcall(f.RegisterForDrag, f, "LeftButton") end
+        if db.locked then
+            f.preview = false
+            RegisterStateDriver(f, "visibility", "[group:raid] hide; [group:party] show; hide")
+        else
+            UnregisterStateDriver(f, "visibility")
+            f.preview = true
+            f:SetAlpha(1)
+            f:Show()
+        end
+    elseif f then
+        UnregisterStateDriver(f, "visibility")
+        f:Hide()
+        f:UnregisterAllEvents()
+    end
+    ns.AnchorPartyTop()
+    ns.ApplyPartyHitRects()
+    if ns.ApplyPartyPets then -- your pet's bar follows the partyself frame
+        local ok, err = pcall(ns.ApplyPartyPets)
+        if not ok then LogError("party pets: " .. tostring(err)) end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Pet frames (db.partyPets / db.raidPets). Compact SAO bars (name + angled health bar,
+-- raid-button style) on secure unit buttons, so clicks target / open the menu and Clique
+-- bindings work. No main-chunk locals here (the chunk is near Lua's 200-local limit):
+-- everything hangs off ns. Secure frames: built, shown, hidden and moved out of combat
+-- only (ns.partyPetsPending / ns.raidPetsPending are applied on PLAYER_REGEN_ENABLED).
+---------------------------------------------------------------------------
+
+-- Shared look. raid = two rows (name + % on top, bar below) for the raid pet header;
+-- party = one row (name, bar at ~60% of the party bar's width, % after it).
+function ns.StylePetButton(b, raid)
+    b.kind, b.compact, b.isPet = "group", true, true
+    AddPanel(b)
+    b.name = b:CreateFontString(nil, "OVERLAY")
+    b.name:SetWordWrap(false)
+    b.hp = b:CreateFontString(nil, "OVERLAY")
+    if raid then
+        local w = b:GetWidth()
+        if IsSecret(w) or type(w) ~= "number" or w < 60 then w = 120 end
+        AddBar(b, 4, -16, w - 12, 12, "RaidBar")
+        SetFont(b.name, 10, true)
+        b.name:SetPoint("TOPLEFT", 4, -3)
+        b.name:SetWidth(w - 40)
+        b.name:SetJustifyH("LEFT")
+        SetFont(b.hp, 10)
+        b.hp:SetPoint("TOPRIGHT", -6, -4)
+        b.hp:SetJustifyH("RIGHT")
+    else
+        AddBar(b, 84, -2, math.floor(BAR_W * 0.6), 16, "RaidBar")
+        SetFont(b.name, 12, true)
+        b.name:SetPoint("RIGHT", b.bar, "LEFT", -6, 0)
+        b.name:SetWidth(78)
+        b.name:SetJustifyH("RIGHT")
+        SetFont(b.hp, 11)
+        b.hp:SetPoint("LEFT", b.bar, "RIGHT", 4, 0)
+        b.hp:SetJustifyH("LEFT")
+        for _, t in ipairs(b.panel) do t:SetShown(db.background) end -- like the party frames
+    end
+    -- no class badge: a pet's "class" color means nothing
+    b.badge:Hide(); b.badgeBorder:Hide()
+    AddTooltip(b)
+    b:SetScript("OnEvent", ns.SafeOnEvent)
+    b:HookScript("OnShow", UpdateFrame)
+    ns.RegisterClickCast(b) -- Clique etc.
+end
+
+-- Party pets: one fixed button per owner, a child of the owner's frame (so it moves,
+-- scales and hides with it: the party column hides in raids, partyself hides solo).
+-- i = 0: your own pet under the partyself frame; 1-4: partypet1-4 under party1-4.
+-- Shown by RegisterUnitWatch only while that pet exists (no fake previews while unlocked).
+function ns.CreatePartyPet(i, owner)
+    local unit = i == 0 and "pet" or ("partypet" .. i)
+    local b = CreateFrame("Button", "SAOFrames_PartyPet" .. i, owner, "SecureUnitButtonTemplate")
+    b.unit, b.ownerUnit = unit, i == 0 and "player" or ("party" .. i)
+    b:SetSize(84 + math.floor(BAR_W * 0.6) + 40, 20)
+    b:SetHitRectInsets(60, 0, 0, 0) -- empty left edge (right-aligned short names) lets clicks through
+    -- right under the owner's LV line, the bar lined up with the owner's health bar
+    b:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", BAR_X - 84, -2)
+    if b.SetIgnoreParentAlpha then b:SetIgnoreParentAlpha(true) end -- own range fade, not the owner's
+    b:RegisterForClicks("AnyUp")
+    b:SetAttribute("unit", unit)
+    b:SetAttribute("*type1", "target")
+    b:SetAttribute("*type2", "togglemenu")
+    ns.StylePetButton(b, false)
+    b:Hide()
+    ns.partyPetButtons[i] = b
+    return b
+end
+
+function ns.ApplyPartyPets()
+    if not partyContainer or not frames.party1 then return end
+    if InCombatLockdown() then ns.partyPetsPending = true return end
+    ns.partyPetsPending = nil
+    ns.partyPetButtons = ns.partyPetButtons or {}
+    local on = db.partyPets == true
+    for i = 0, 4 do
+        local owner = i == 0 and frames.partyself or frames["party" .. i]
+        local want = on and owner ~= nil and (i > 0 or db.partySelf == true)
+        local b = ns.partyPetButtons[i]
+        if want and not b then b = ns.CreatePartyPet(i, owner) end
+        if b then
+            if want then
+                RegisterUnitEvents(b)
+                b:RegisterUnitEvent("UNIT_PET", b.ownerUnit) -- pet summoned / dismissed / swapped
+                for _, t in ipairs(b.panel) do t:SetShown(db.background) end
+                RegisterUnitWatch(b)
+            else
+                UnregisterUnitWatch(b)
+                b:Hide()
+                b:UnregisterAllEvents()
+            end
+        end
+    end
+    -- party column spacing: room for the pet bars while they're on
+    for i = 2, 4 do
+        local f, above = frames["party" .. i], frames["party" .. (i - 1)]
+        if f and above then
+            f:ClearAllPoints()
+            f:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -ns.PartyGap())
+        end
+    end
+    ns.AnchorPartyTop()
+end
+
+-- Raid pets: a SecureGroupPetHeaderTemplate header to the right of the raid groups,
+-- columns of 8 going right. Its buttons join raidButtons (range fade, threat glow,
+-- mouse off while unlocked, UpdateAll).
+ns.RAID_PET_W, ns.RAID_PET_H = 120, 30
+
+function ns.InitRaidPetButton(b)
+    if not b or b.isPet then return end
+    if not InCombatLockdown() then
+        b:RegisterForClicks("AnyUp")
+        b:EnableMouse(db.locked) -- unlocked: drags reach the raid placeholder
+    end
+    ns.StylePetButton(b, true)
+    b:HookScript("OnAttributeChanged", function(self, name, value)
+        if name ~= "unit" or value == self.unit then return end
+        self.unit = value
+        RegisterUnitEvents(self)
+        if value then UpdateFrame(self) end
+    end)
+    b.unit = b:GetAttribute("unit")
+    RegisterUnitEvents(b)
+    raidButtons[#raidButtons + 1] = b
+    ns.raidPetButtons[#ns.raidPetButtons + 1] = b
+end
+
+function ns.CreateRaidPets()
+    if not raidAnchor or InCombatLockdown() then return end
+    ns.raidPetButtons = ns.raidPetButtons or {}
+    local ok, h = pcall(CreateFrame, "Frame", "SAOFrames_RaidPets", UIParent, "SecureGroupPetHeaderTemplate")
+    if not ok or not h then
+        LogError("raid pets: SecureGroupPetHeaderTemplate unavailable (" .. tostring(h) .. ")")
+        return
+    end
+    h:SetScale(db.raidScale)
+    h:SetPoint("TOPLEFT", raidAnchor, "TOPRIGHT", RAID_GAP * 2, 0)
+    h.InitButton = function(_, name) ns.InitRaidPetButton(_G[name]) end
+    -- initialConfigFunction before template, so the first child is always configured.
+    h:SetAttribute("initialConfigFunction", ([[
+        self:SetWidth(%d)
+        self:SetHeight(%d)
+        self:SetAttribute("*type1", "target")
+        self:SetAttribute("*type2", "togglemenu")
+        self:RegisterForClicks("AnyUp")
+        self:GetParent():CallMethod("InitButton", self:GetName())
+    ]]):format(ns.RAID_PET_W, ns.RAID_PET_H))
+    h:SetAttribute("groupFilter", "1,2,3,4,5,6,7,8") -- owners in any group
+    h:SetAttribute("showRaid", true)
+    h:SetAttribute("showParty", false)
+    h:SetAttribute("showPlayer", true)
+    h:SetAttribute("point", "TOP")
+    h:SetAttribute("yOffset", -RAID_GAP)
+    h:SetAttribute("columnAnchorPoint", "LEFT")
+    h:SetAttribute("columnSpacing", RAID_GAP)
+    h:SetAttribute("unitsPerColumn", 8)
+    h:SetAttribute("maxColumns", 5)
+    h:SetAttribute("template", "SecureUnitButtonTemplate")
+    -- Pre-spawn 16 buttons now (out of combat); more are added by the header if needed.
+    h:SetAttribute("startingIndex", -15)
+    h:Show()
+    h:SetAttribute("startingIndex", 1)
+    ns.raidPetHeader = h
+    return h
+end
+
+function ns.ApplyRaidPets()
+    if not raidAnchor then return end
+    if InCombatLockdown() then ns.raidPetsPending = true return end
+    ns.raidPetsPending = nil
+    local h = ns.raidPetHeader
+    if db.raidPets == true then
+        if not h then
+            h = ns.CreateRaidPets()
+            if not h then return end
+        else
+            for _, b in ipairs(ns.raidPetButtons) do RegisterUnitEvents(b) end -- (dropped while off)
+        end
+        h:SetScale(db.raidScale)
+        h:SetAlpha(db.locked and 1 or 0.3)
+        RegisterAttributeDriver(h, "state-visibility", "[group:raid] show; hide")
+    elseif h then
+        UnregisterAttributeDriver(h, "state-visibility")
+        h:Hide() -- its buttons hide with it
+        for _, b in ipairs(ns.raidPetButtons) do b:UnregisterAllEvents() end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -4202,11 +4624,18 @@ local function Help()
     print("  /sao blockers    - list invisible frames that catch clicks (all = full list, fix = clear them)")
     print("  /sao changelog   - what's new in this version")
     print("  /sao flight      - timer bar while on a flight path (now " .. (db.flightTimer ~= false and "on" or "off") .. ")")
+    print("  /sao stance      - SAO stance / form bar (now " .. ((ns.IsStanceEnabled and ns.IsStanceEnabled()) and "on" or "off") .. ")")
+    print("  /sao totems      - SAO totem bar with timers (now " .. ((ns.IsTotemEnabled and ns.IsTotemEnabled()) and "on" or "off") .. ")")
+    print("  /sao whisper     - SAO popup when someone whispers you (now " .. (db.whisperPopup ~= false and "on" or "off") .. "); /sao whispertest previews it")
     print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
     print("  /sao rarenotice  - \"Rare enemy detected\" notice when a rare appears (now " .. (db.rareNotice ~= false and "on" or "off") .. ")")
     print("  /sao raresound   - chime with the rare notice (now " .. (db.rareSound ~= false and "on" or "off") .. ")")
     print("  /sao casttime    - seconds-left counter on cast bars (now " .. (db.castTimer ~= false and "on" or "off") .. ")")
-    print("  /sao castbar     - SAO player cast bar instead of Blizzard's (now " .. (db.playerCast ~= false and "on" or "off") .. ", needs /reload)")
+    print("  /sao castbar [sao|blizzard|none] - player cast bar: SAO's, Blizzard's or none; no word cycles (now " .. tostring(db.playerCastMode) .. ", needs /reload)")
+    print("  /sao targetcast  - cast bar on the target frame (now " .. (db.targetCast ~= false and "on" or "off") .. ");  /sao focuscast - on the focus frame (now " .. (db.focusCast ~= false and "on" or "off") .. ")")
+    print("  /sao faction     - Alliance/Horde crest on player target and focus (now " .. (db.factionIcon ~= false and "on" or "off") .. ");  /sao race - race name next to it (now " .. (db.raceText == true and "on" or "off") .. ")")
+    print("  /sao raidself    - show yourself in the raid frames (now " .. (db.raidSelf ~= false and "on" or "off") .. ");  /sao partyself - yourself at the top of the party frames (now " .. (db.partySelf == true and "on" or "off") .. ")")
+    print("  /sao partypets   - pet bars under the party frames (now " .. (db.partyPets == true and "on" or "off") .. ");  /sao raidpets - pet frames next to the raid groups (now " .. (db.raidPets == true and "on" or "off") .. ")")
     print("  /sao hplag       - measure the delay from a hit to the target's new health (20 s)")
     print("  /sao platemana   - slim power bar (mana/rage/energy) under enemy nameplates (now " .. (db.plateMana ~= false and "on" or "off") .. ")")
     print("  /sao targetred   - the target frame's bar is always red on enemies (now " .. (db.targetRed and "on" or "off") .. ")")
@@ -4313,7 +4742,9 @@ local function HandleCommand(msg)
         errors = true, meter = true, meterdebug = true, social = true, changelog = true, news = true,
         minimap = true, casttime = true, rarenotice = true, raresound = true, flight = true,
         mouse = true, clicks = true, blockers = true, under = true, hplag = true, smooth = true,
-        threat = true, clearerrors = true, meterreset = true, leader = true } -- "blockers fix" is refused in combat below
+        whisper = true, whispertest = true,
+        threat = true, clearerrors = true, meterreset = true, leader = true,
+        faction = true, race = true, targetcast = true, focuscast = true } -- "blockers fix" is refused in combat below
     if not combatOK[cmd] and InCombatLockdown() then
         Print("can't change frames in combat.")
         return
@@ -4581,6 +5012,14 @@ local function HandleCommand(msg)
             Print(("%d damaging hits, %d health updates. Health arrived %s the hit: typical %.2f s; %d of %d within 0.1 s."):format(
                 #lf.hits, #lf.health, mid >= 0 and "after" or "before", math.abs(mid), within, #offs))
         end)
+    elseif cmd == "stance" then
+        if ns.StanceToggle then ns.StanceToggle() else Print("stance bar module not loaded (see /sao errors).") end
+    elseif cmd == "totems" then
+        if ns.TotemToggle then ns.TotemToggle() else Print("totem bar module not loaded (see /sao errors).") end
+    elseif cmd == "whisper" then
+        if ns.WhisperToggle then ns.WhisperToggle() else Print("whisper popup module not loaded (see /sao errors).") end
+    elseif cmd == "whispertest" then
+        if ns.WhisperTest then ns.WhisperTest() end
     elseif cmd == "flight" then
         local on = ns.FlightToggle and ns.FlightToggle()
         Print("flight timer " .. (on and "on." or "off."))
@@ -4600,8 +5039,56 @@ local function HandleCommand(msg)
         db.castTimer = db.castTimer == false
         Print("cast bar seconds counter " .. (db.castTimer and "on." or "off."))
     elseif cmd == "castbar" then
-        db.playerCast = db.playerCast == false
-        Print("SAO player cast bar " .. (db.playerCast and "on" or "off") .. " - /reload to apply.")
+        local nextMode = { sao = "blizzard", blizzard = "none", none = "sao" }
+        local mode = arg == "blizz" and "blizzard" or arg
+        if mode == nil or mode == "" then
+            mode = nextMode[db.playerCastMode] or "sao"
+        elseif not nextMode[mode] then
+            Print("usage: /sao castbar [sao|blizzard|none] (now " .. tostring(db.playerCastMode) .. ")")
+            return
+        end
+        db.playerCastMode = mode
+        db.playerCast = mode == "sao"
+        local what = mode == "sao" and "SAO's own bar" or mode == "blizzard" and "Blizzard's bar" or "none (no cast bar)"
+        if mode == ns.playerCastModeActive then
+            Print("player cast bar: " .. what .. ".")
+        else
+            Print("player cast bar: " .. what .. " - /reload to apply.")
+        end
+    elseif cmd == "targetcast" or cmd == "focuscast" then
+        local key = cmd == "targetcast" and "targetCast" or "focusCast"
+        db[key] = db[key] == false
+        local f = frames[cmd == "targetcast" and "target" or "focus"]
+        if f and f.cast then
+            if db[key] then
+                if f:IsShown() and f.unit then pcall(CheckCasting, f) end
+            else
+                f.cast:Hide()
+            end
+        end
+        Print((cmd == "targetcast" and "target" or "focus") .. " cast bar " .. (db[key] and "on." or "off."))
+    elseif cmd == "faction" or cmd == "race" then
+        local key = cmd == "faction" and "factionIcon" or "raceText"
+        if cmd == "faction" then db[key] = db[key] == false else db[key] = db[key] ~= true end
+        for _, k in ipairs({ "target", "focus" }) do
+            local f = frames[k]
+            if f then pcall(ns.UpdateFaction, f, f:IsShown() and (f.preview and "player" or f.unit) or nil) end
+        end
+        Print((cmd == "faction" and "faction crest" or "race name") .. " on target / focus " .. (db[key] and "on." or "off."))
+    elseif cmd == "raidself" then
+        db.raidSelf = db.raidSelf == false
+        ns.ApplyRaidSelf()
+        Print("yourself in the raid frames " .. (db.raidSelf and "shown." or "hidden."))
+    elseif cmd == "partyself" then
+        db.partySelf = db.partySelf ~= true
+        ns.ApplyPartySelf()
+        Print("yourself at the top of the party frames " .. (db.partySelf and "on." or "off."))
+    elseif cmd == "partypets" or cmd == "raidpets" then
+        local key = cmd == "partypets" and "partyPets" or "raidPets"
+        db[key] = db[key] ~= true
+        local ok, err = pcall(key == "partyPets" and ns.ApplyPartyPets or ns.ApplyRaidPets)
+        if not ok then LogError(cmd .. ": " .. tostring(err)) end
+        Print((key == "partyPets" and "pet bars under the party frames " or "raid pet frames ") .. (db[key] and "on." or "off."))
     elseif cmd == "platemana" then
         db.plateMana = db.plateMana == false
         for _, pl in pairs(plateByUnit) do if pl.ready then pcall(UpdatePower, pl) end end
@@ -4688,7 +5175,7 @@ local function HandleCommand(msg)
     elseif cmd == "reset" then
         db.pos = {}; db.scale = DEFAULTS.scale; db.raidScale = DEFAULTS.raidScale
         Layout()
-        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition", "FlightResetPosition" }) do
+        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition", "FlightResetPosition", "StanceResetPosition" }) do
             if ns[fn] then pcall(ns[fn]) end
         end
         Print("positions reset.")
@@ -5015,6 +5502,11 @@ local function Init()
     for k, v in pairs(DEFAULTS) do
         if db[k] == nil then db[k] = type(v) == "table" and {} or v end
     end
+    -- player cast bar: three modes; the old on/off key (playerCast) picks the first value
+    if db.playerCastMode ~= "sao" and db.playerCastMode ~= "blizzard" and db.playerCastMode ~= "none" then
+        db.playerCastMode = db.playerCast == false and "blizzard" or "sao"
+    end
+    db.playerCast = db.playerCastMode == "sao" -- kept in step for anything still reading it
     if db.tankMode ~= nil then
         if db.tankMode then db.threatRole = "TANK" end
         db.tankMode = nil
@@ -5069,8 +5561,11 @@ local function Init()
         end
     end
 
-    -- Player cast bar: our own SAO bar in place of Blizzard's, movable while unlocked.
-    if db.playerCast ~= false then
+    -- Player cast bar mode (db.playerCastMode, applied at load; /sao castbar needs a reload):
+    --   "sao" = our own bar in place of Blizzard's, movable while unlocked;
+    --   "blizzard" = Blizzard's own bar; "none" = no player cast bar at all.
+    ns.playerCastModeActive = db.playerCastMode
+    if db.playerCastMode == "sao" then
         local ok, err = pcall(function()
             -- the bar art fills only rows 9-23 of its 32, so 30 px gives ~13 px for the text
             local W, H = 280, 30
@@ -5131,21 +5626,24 @@ local function Init()
                 end
             end
             ns.PlayerCastSetLocked(db.locked)
-
-            -- Blizzard's player cast bar: stop it and keep it hidden (Edit Mode may show it).
-            local bliz = PlayerCastingBarFrame or CastingBarFrame
-            if bliz then
-                pcall(bliz.UnregisterAllEvents, bliz)
-                pcall(bliz.Hide, bliz)
-                if not ns.blizCastHooked then
-                    ns.blizCastHooked = true
-                    bliz:HookScript("OnShow", function(self)
-                        if db.playerCast ~= false then self:Hide() end
-                    end)
-                end
-            end
         end)
         if not ok then LogError("player cast bar: " .. tostring(err)) end
+    end
+    if db.playerCastMode ~= "blizzard" then
+        -- Blizzard's player cast bar: stop it and keep it hidden (Edit Mode may show it).
+        local ok, err = pcall(function()
+            local bliz = PlayerCastingBarFrame or CastingBarFrame
+            if not bliz then return end
+            pcall(bliz.UnregisterAllEvents, bliz)
+            pcall(bliz.Hide, bliz)
+            if not ns.blizCastHooked then
+                ns.blizCastHooked = true
+                bliz:HookScript("OnShow", function(self)
+                    if ns.playerCastModeActive ~= "blizzard" then self:Hide() end
+                end)
+            end
+        end)
+        if not ok then LogError("hide Blizzard cast bar: " .. tostring(err)) end
     end
 
     -- Target / focus cast bars: Blizzard's live inside the hidden TargetFrame / FocusFrame.
@@ -5154,6 +5652,7 @@ local function Init()
         local f = frames[key]
         if f and not f.cast then
             AddCastBar(f, 20, 28, BAR_W - 40, 12) -- above the bar, clear of the THREAT % text
+            f.castKey = key .. "Cast" -- db.targetCast / db.focusCast (StartCast checks it)
             for e in pairs(CAST_EVENTS) do pcall(f.RegisterUnitEvent, f, e, f.unit) end
             f:SetScript("OnEvent", function(self, event, ...)
                 if CAST_EVENTS[event] then
@@ -5171,6 +5670,11 @@ local function Init()
     end
 
     CreateRaid()
+    if db.raidSelf == false then pcall(ns.ApplyRaidSelf) end
+    if db.raidPets == true then
+        local okP, errP = pcall(ns.ApplyRaidPets)
+        if not okP then LogError("raid pets: " .. tostring(errP)) end
+    end
     raidAnchor:SetScript("OnDragStart", StartDrag)
     raidAnchor:SetScript("OnDragStop", StopDrag)
 
@@ -5219,6 +5723,13 @@ local function Init()
             if event == "PLAYER_REGEN_ENABLED" then
                 RefreshTankBuffCache()
                 if ns.hitRectsPending then ns.ApplyPartyHitRects() end
+                if ns.partySelfPending then pcall(ns.ApplyPartySelf) end
+                if ns.partyPetsPending then pcall(ns.ApplyPartyPets) end
+                if ns.raidPetsPending then pcall(ns.ApplyRaidPets) end
+            end
+            if event ~= "ADDON_LOADED" and (ns.raidSelfPending or ns.raidSelfFiltered or db.raidSelf == false) then
+                local ok, err = pcall(ns.ApplyRaidSelf)
+                if not ok then LogError("raid self: " .. tostring(err)) end
             end
             HideBlizzard()
             -- and again next frame, for frames Blizzard creates in this same event
@@ -5262,6 +5773,9 @@ local function Init()
             if not ok then LogError("tick " .. what .. ": " .. tostring(err)) end
         end
         for i = 1, 4 do Try(UpdateRange, frames["party" .. i], "range") end
+        for _, b in pairs(ns.partyPetButtons or {}) do
+            if b:IsVisible() then Try(UpdateRange, b, "range"); Try(UpdateThreat, b, "threat") end
+        end
         for _, b in ipairs(raidButtons) do
             if b:IsVisible() then Try(UpdateRange, b, "range"); Try(UpdateThreat, b, "threat") end
         end

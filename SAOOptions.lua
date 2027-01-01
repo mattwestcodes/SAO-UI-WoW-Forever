@@ -140,7 +140,7 @@ end
 -- The castbar command doesn't reload by itself, so this popup runs it, then reloads.
 if StaticPopupDialogs then
     StaticPopupDialogs["SAOFRAMES_OPT_CASTBAR"] = {
-        text = "Switch the player cast bar? This reloads your UI.",
+        text = "Switch the player cast bar to %s? This reloads your UI.",
         button1 = YES, button2 = NO,
         OnAccept = function()
             local inCombat = InCombatLockdown and InCombatLockdown()
@@ -498,22 +498,49 @@ local function BuildUnitFrames(p)
         Saved("levelColors"), Cmd("levels"))
     Toggle(p, "Enemy target: show only my debuffs", "Hides other players' debuffs on hostile targets",
         Saved("targetOnlyMine"), Cmd("targetdebuffs"))
+    Toggle(p, "Alliance / Horde crest on players", "Faction crest on target and focus when it's a player",
+        Saved("factionIcon", true), Cmd("faction"))
+    Toggle(p, "Race name on players", "Shows the race (Human, Orc...) on target and focus",
+        Saved("raceText"), Cmd("race"))
+
+    Header(p, "Party")
+    Toggle(p, "Show yourself in the party frames", "Your own frame at the top of the party column",
+        Saved("partySelf"), Cmd("partyself"))
+    Toggle(p, "Party pets", "Small pet bars under party members",
+        Saved("partyPets"), Cmd("partypets"))
 
     Header(p, "Raid")
     Toggle(p, "Raid power bars for everyone (not just healers)", "Off: only healers show a mana bar in raid frames",
         Saved("raidPowerAll"), Cmd("raidpower"))
+    Toggle(p, "Show yourself in the raid frames", "Off: your own frame is left out of the raid groups",
+        Saved("raidSelf", true), Cmd("raidself"))
+    Toggle(p, "Raid pets", "Pet frames to the right of the raid groups",
+        Saved("raidPets"), Cmd("raidpets"))
 
     Header(p, "Cast bar")
     Toggle(p, "Seconds left on cast bars", "Small countdown on the right of every cast bar",
         Saved("castTimer", true), Cmd("casttime"))
-    Toggle(p, "SAO player cast bar (instead of Blizzard's)", "Movable SAO cast bar replaces Blizzard's. Reloads the UI",
-        Saved("playerCast", true), function()
+    ChoiceRow(p, "Player cast bar", "SAO bar, Blizzard's, or none at all. Reloads the UI",
+        150, function()
+            local db = DB()
+            local m = db and db.playerCastMode
+            if not m then m = (db and db.playerCast == false) and "blizzard" or "sao" end
+            return m == "blizzard" and "Blizzard's" or m == "none" and "None" or "SAO (movable)"
+        end, function()
             if StaticPopupDialogs and StaticPopupDialogs["SAOFRAMES_OPT_CASTBAR"] then
-                StaticPopup_Show("SAOFRAMES_OPT_CASTBAR")
+                local db = DB()
+                local m = db and db.playerCastMode
+                if not m then m = (db and db.playerCast == false) and "blizzard" or "sao" end
+                local nextLabel = m == "sao" and "Blizzard's" or m == "blizzard" and "none (hidden)" or "the SAO bar"
+                StaticPopup_Show("SAOFRAMES_OPT_CASTBAR", nextLabel)
             else
                 Run("castbar")
             end
         end)
+    Toggle(p, "Target cast bar", "Cast bar under your target's frame",
+        Saved("targetCast", true), Cmd("targetcast"))
+    Toggle(p, "Focus cast bar", "Cast bar under your focus's frame",
+        Saved("focusCast", true), Cmd("focuscast"))
 end
 
 local function ThreatRoleText()
@@ -602,6 +629,17 @@ local function BuildExtras(p)
         Saved("rareNotice", true), Cmd("rarenotice"))
     Toggle(p, "Chime with the rare notice", "Plays a chime along with the notice",
         Saved("rareSound", true), Cmd("raresound"))
+    Toggle(p, "Whisper popup", "SAO message card when someone whispers you",
+        Saved("whisperPopup", true), Cmd("whisper"), function() return ns.WhisperToggle ~= nil end)
+    ButtonRow(p, {
+        { "Preview whisper popup", 170, Cmd("whispertest") },
+    })
+
+    Header(p, "Bars")
+    Toggle(p, "SAO stance bar", "Forms, stances and stealth in a movable SAO bar",
+        Saved("stanceBar", true), Cmd("stance"), function() return ns.StanceToggle ~= nil end)
+    Toggle(p, "SAO totem bar", "Active totems with timers in a movable SAO bar",
+        Saved("totemBar", true), Cmd("totems"), function() return ns.TotemToggle ~= nil end)
 
     Header(p, "Travel")
     Toggle(p, "Flight path timer", "Countdown bar while you ride a flight path",
