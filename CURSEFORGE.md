@@ -6,6 +6,7 @@
 ### Fixes
 - Rare markers no longer get stuck on normal mobs or players after a rare's nameplate is reused.
 - The RARE tag and the rare SYSTEM NOTICE are much easier to read (plain font, no heavy outline).
+- Flight timer: about 40 more known routes from InFlight's latest data, including Hyjal (Nordrassil) and the new Forever flight points, so fewer flights say "learning".
 
 ### New
 - Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).

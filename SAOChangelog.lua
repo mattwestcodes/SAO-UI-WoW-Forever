@@ -5,6 +5,7 @@ ns.CHANGELOG_TEXT = [=[
 |cffffffffFIXES|r
   • Rare markers no longer get stuck on normal mobs or players after a rare's nameplate is reused.
   • The RARE tag and the rare SYSTEM NOTICE are much easier to read (plain font, no heavy outline).
+  • Flight timer: about 40 more known routes from InFlight's latest data, including Hyjal (Nordrassil) and the new Forever flight points, so fewer flights say "learning".
 |cffffffffNEW|r
   • Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
   • Rare notice is clickable: click it to target the rare (when it's in range) and mark it with a skull. Works out of combat; if the rare shows up mid-fight, it becomes clickable once combat ends. The notice now stays up for 8 seconds.
