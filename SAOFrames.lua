@@ -4301,6 +4301,7 @@ local function ApplyLock()
     for _, h in ipairs(raidHeaders) do h:SetAlpha(db.locked and 1 or 0.3) end
     if ns.raidPetHeader then ns.raidPetHeader:SetAlpha(db.locked and 1 or 0.3) end
     for _, b in ipairs(raidButtons) do b:EnableMouse(db.locked) end -- (raid pet buttons too)
+    for _, b in pairs(ns.partyPetButtons or {}) do b:EnableMouse(db.locked) end -- drags reach the party column
     UpdateGrid()
     if ns.MeterSetLocked then pcall(ns.MeterSetLocked, db.locked) end
     if ns.PlayerCastSetLocked then pcall(ns.PlayerCastSetLocked, db.locked) end
@@ -5114,11 +5115,13 @@ local function HandleCommand(msg)
         Print((cmd == "faction" and "faction crest" or "race name") .. " on target / focus " .. (db[key] and "on." or "off."))
     elseif cmd == "raidself" then
         db.raidSelf = db.raidSelf == false
-        ns.ApplyRaidSelf()
+        local okR, errR = pcall(ns.ApplyRaidSelf)
+        if not okR then LogError("raidself: " .. tostring(errR)) end
         Print("yourself in the raid frames " .. (db.raidSelf and "shown." or "hidden."))
     elseif cmd == "partyself" then
         db.partySelf = db.partySelf ~= true
-        ns.ApplyPartySelf()
+        local okP, errP = pcall(ns.ApplyPartySelf)
+        if not okP then LogError("partyself: " .. tostring(errP)) end
         Print("yourself at the top of the party frames " .. (db.partySelf and "on." or "off."))
     elseif cmd == "partypets" or cmd == "raidpets" then
         local key = cmd == "partypets" and "partyPets" or "raidPets"
@@ -5494,7 +5497,8 @@ do
                 if okF and not forb then
                     local a = top:GetEffectiveAlpha()
                     extra = string.format("  [a=%s content=%s]", IsSecret(a) and "?" or string.format("%.2f", a),
-                        ns.FrameHasContent(top, 2, ns.FrameIsOurs(top)) and "yes" or "NO")
+                        -- only walk our own frames: big Blizzard ones would cost a lot on every click
+                        (not ns.FrameIsOurs(top) and "?") or (ns.FrameHasContent(top, 2, true) and "yes" or "NO"))
                 end
             end)
         end

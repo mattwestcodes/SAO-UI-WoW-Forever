@@ -38,7 +38,7 @@ local TOTEM_POINT  = { "BOTTOM", "BOTTOM", -250, 212 } -- clear of the SAO cast 
 local VISIBILITY   = "[petbattle][vehicleui][overridebar][possessbar] hide; show"
 
 local PAD_X, PAD_Y = 10, 8
-local BTN_GAP = 8
+local BTN_GAP = 7
 local TOTEM_SIZE, TOTEM_GAP, TOTEM_TEXT_H = 28, 10, 13
 
 ns.STANCE_FRAMES = { "SAOFrames_StanceBar", "SAOFrames_TotemBar" }
@@ -98,66 +98,69 @@ local function Tint(list, r, g, b, a)
     for _, t in ipairs(list) do t:SetVertexColor(r, g, b, a) end
 end
 
--- The SAO icon frame: steel square behind, a soft accent halo (active only), a thin
--- outline and a small diamond on the bottom edge. Returned as a table of regions.
+-- The SAO icon frame, kept quiet so the icon reads first: a dark steel square 2 px around
+-- the icon with a faint 1 px outline. The active form gets an accent outline plus a thin
+-- accent bar and a small diamond just BELOW the icon (nothing drawn over the icon itself).
+-- d.halo is the "active" marker group's lead texture (the bar); d.marks holds bar + diamond.
 local function Decorate(parent, rel)
-    local d = { all = {} }
-    d.halo = parent:CreateTexture(nil, "BACKGROUND", nil, -8)
-    d.halo:SetTexture(WHITE)
-    d.halo:SetPoint("TOPLEFT", rel, "TOPLEFT", -5, 5)
-    d.halo:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", 5, -5)
-    d.halo:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B, 0.28)
+    local d = {}
     d.bg = parent:CreateTexture(nil, "BACKGROUND", nil, -7)
     d.bg:SetTexture(WHITE)
-    d.bg:SetPoint("TOPLEFT", rel, "TOPLEFT", -3, 3)
-    d.bg:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", 3, -3)
-    d.bg:SetVertexColor(STEEL_R, STEEL_G, STEEL_B, 0.9)
+    d.bg:SetPoint("TOPLEFT", rel, "TOPLEFT", -2, 2)
+    d.bg:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", 2, -2)
+    d.bg:SetVertexColor(STEEL_R, STEEL_G, STEEL_B, 0.85)
     d.lines = Outline(parent, rel, 2, "OVERLAY", 1)
-    d.diamond = Diamond(parent, 6, "OVERLAY", 2)
-    d.diamond:SetPoint("CENTER", rel, "BOTTOM", 0, -2)
-    d.all = { d.halo, d.bg, d.diamond }
+    d.halo = parent:CreateTexture(nil, "OVERLAY", nil, 2)
+    d.halo:SetTexture(WHITE)
+    d.halo:SetHeight(2)
+    d.halo:SetPoint("TOPLEFT", rel, "BOTTOMLEFT", 3, -4)
+    d.halo:SetPoint("TOPRIGHT", rel, "BOTTOMRIGHT", -3, -4)
+    d.halo:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B, 0.9)
+    d.diamond = Diamond(parent, 5, "OVERLAY", 3)
+    d.diamond:SetPoint("CENTER", d.halo, "CENTER", 0, 0)
+    d.diamond:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B, 1)
+    d.marks = { d.halo, d.diamond }
+    d.all = { d.bg, d.halo, d.diamond }
     for _, t in ipairs(d.lines) do d.all[#d.all + 1] = t end
     return d
 end
 
+local function SetMarks(d, shown)
+    for _, t in ipairs(d.marks) do t:SetShown(shown); t:SetAlpha(1) end
+end
+
 local function PaintDecor(d, state) -- "active" | "ready" | "off"
     if state == "active" then
-        Tint(d.lines, ACCENT_R, ACCENT_G, ACCENT_B, 0.95)
-        d.diamond:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B, 1)
-        d.halo:Show()
+        Tint(d.lines, ACCENT_R, ACCENT_G, ACCENT_B, 0.9)
+        SetMarks(d, true)
     elseif state == "ready" then
-        Tint(d.lines, EDGE_R, EDGE_G, EDGE_B, 0.45)
-        d.diamond:SetVertexColor(EDGE_R, EDGE_G, EDGE_B, 0.6)
-        d.halo:Hide()
+        Tint(d.lines, EDGE_R, EDGE_G, EDGE_B, 0.3)
+        SetMarks(d, false)
     else
-        Tint(d.lines, 0.5, 0.5, 0.55, 0.3)
-        d.diamond:SetVertexColor(0.5, 0.5, 0.55, 0.35)
-        d.halo:Hide()
+        Tint(d.lines, 0.5, 0.5, 0.55, 0.18)
+        SetMarks(d, false)
     end
 end
 
 local function ShowDecor(d, shown)
     for _, t in ipairs(d.all) do t:SetShown(shown) end
-    if shown then d.halo:Hide() end -- PaintDecor decides
+    if shown then SetMarks(d, false) end -- PaintDecor decides
 end
 
--- Bar panel: dark translucent steel, faint outline, thin accent rule along the top with a
--- diamond at its left end, and a label above (shown only while unlocked).
+-- Bar chrome (backing, outline, label) is only for positioning: shown while unlocked,
+-- hidden when locked so only the buttons remain on screen.
 local function Panel(f, label)
+    local chrome = {}
     local bg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
     bg:SetTexture(WHITE)
     bg:SetAllPoints()
-    bg:SetVertexColor(STEEL_R, STEEL_G, STEEL_B, 0.55)
-    Tint(Outline(f, f, 0, "BORDER", 0), EDGE_R, EDGE_G, EDGE_B, 0.18)
-    local rule = f:CreateTexture(nil, "BORDER", nil, 1)
-    rule:SetTexture(WHITE)
-    rule:SetHeight(1)
-    rule:SetPoint("TOPLEFT", f, "TOPLEFT", 9, 0)
-    rule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, 0)
-    rule:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B, 0.7)
-    local dot = Diamond(f, 5, "BORDER", 2)
-    dot:SetPoint("CENTER", f, "TOPLEFT", 5, 0)
-    dot:SetVertexColor(ACCENT_R, ACCENT_G, ACCENT_B, 1)
+    bg:SetVertexColor(STEEL_R, STEEL_G, STEEL_B, 0.4)
+    chrome[#chrome + 1] = bg
+    local lines = Outline(f, f, 0, "BORDER", 0)
+    Tint(lines, ACCENT_R, ACCENT_G, ACCENT_B, 0.45)
+    for _, t in ipairs(lines) do chrome[#chrome + 1] = t end
+    for _, t in ipairs(chrome) do t:Hide() end
+    f.chrome = chrome
     f.label = f:CreateFontString(nil, "OVERLAY")
     Font(f.label, 10)
     f.label:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 2, 3)
@@ -233,6 +236,7 @@ local function SetMoverShown(frame, shown)
     m:SetShown(shown)
     m:EnableMouse(shown)
     frame.label:SetShown(shown)
+    for _, t in ipairs(frame.chrome or {}) do t:SetShown(shown) end
 end
 
 ---------------------------------------------------------------------------
@@ -398,17 +402,16 @@ local function UpdateButton(b)
         pcall(b.SetChecked, b, isActive)
         if decor then
             PaintDecor(decor, castable and "ready" or "off")
-            decor.halo:Show()
-            local h = decor.halo
-            if not (h.SetAlphaFromBoolean and pcall(h.SetAlphaFromBoolean, h, isActive, 1, 0)) then h:Hide() end
+            -- active-ness hidden: fade the markers in from the hidden answer
+            for _, t in ipairs(decor.marks) do
+                t:Show()
+                if not (t.SetAlphaFromBoolean and pcall(t.SetAlphaFromBoolean, t, isActive, 1, 0)) then t:Hide() end
+            end
         end
     else
         local active = isActive and true or false
         pcall(b.SetChecked, b, active)
-        if decor then
-            decor.halo:SetAlpha(1)
-            PaintDecor(decor, active and "active" or castable and "ready" or "off")
-        end
+        if decor then PaintDecor(decor, active and "active" or castable and "ready" or "off") end
     end
 end
 
