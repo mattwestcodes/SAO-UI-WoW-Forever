@@ -354,10 +354,10 @@ local function Toggle(page, label, desc, getter, onClick, available)
     local origDesc = desc
 
     row.Refresh = function()
-        local avail, why = true, nil
+        local avail, why, note = true, nil, nil -- note: shown instead of the description while usable
         if available then
-            local a, r = available()
-            avail, why = a and true or false, r
+            local a, r, n = available()
+            avail, why, note = a and true or false, r, n
         end
         local on = false
         if avail then
@@ -379,7 +379,7 @@ local function Toggle(page, label, desc, getter, onClick, available)
             state:SetText("OFF"); state:SetTextColor(MUTED, MUTED, MUTED)
         end
         text:SetAlpha(avail and 1 or 0.45)
-        if d then d:SetText(avail and origDesc or why or "Not loaded - see /sao errors") end
+        if d then d:SetText(avail and (note or origDesc) or why or "Not loaded - see /sao errors") end
     end
     row:SetScript("OnEnter", function() hover:Show(); bar:Show() end)
     row:SetScript("OnLeave", function() hover:Hide(); bar:Hide() end)
@@ -747,11 +747,18 @@ local function BarSet(b, key, value)
     if ns.OptionsRefresh then ns.OptionsRefresh() end
 end
 
--- Everything but the main switch: usable only while the bars are on.
+-- The saved switch differs from this session's bars (turned on or off without a reload yet).
+local function BarsPending()
+    if not (ns.BarsActive and ns.BarsIsEnabled) then return false end
+    return (ns.BarsActive() and true or false) ~= (ns.BarsIsEnabled() and true or false)
+end
+
+-- Everything but the main switch: usable only while the bars are on (and built).
 local function BarsAvailable()
     if not ns.BarsSet then return false, "Not loaded - see /sao errors" end
     local blocker = ns.BarsBlockedBy and ns.BarsBlockedBy()
     if blocker then return false, "Off while " .. tostring(blocker) .. " is loaded" end
+    if BarsPending() then return false, "Reload to apply" end
     if not (ns.BarsIsEnabled and ns.BarsIsEnabled()) then return false, "Turn on SAO action bars first" end
     return true
 end
@@ -793,6 +800,7 @@ local function BuildActionBars(p)
             if not ns.BarsToggle then return false end
             local blocker = ns.BarsBlockedBy and ns.BarsBlockedBy()
             if blocker then return false, "Off while " .. tostring(blocker) .. " is loaded" end
+            if BarsPending() then return true, nil, "Reload to apply" end
             return true
         end)
 
@@ -811,17 +819,28 @@ local function BuildActionBars(p)
         if b > 1 then
             BarsToggleRow(p, "Show bar " .. b, "Off: the bar and its buttons are hidden", b, "enabled")
         end
-        BarStepper(p, "Buttons", nil, b, "buttons", 1, 1, 12, "%d")
-        BarStepper(p, "Columns", "Buttons per row in the grid layout (1 = vertical)", b, "cols", 1, 1, 12, "%d",
-            function()
-                local a, why = BarsAvailable()
-                if not a then return false, why end
-                if isArc() then return false, "Only used by the grid layout" end
-                return true
-            end)
-        BarStepper(p, "Button size", nil, b, "size", 2, 28, 56, "%d")
-        BarStepper(p, "Spacing", nil, b, "spacing", 1, 0, 16, "%d")
-        BarStepper(p, "Scale", nil, b, "scale", 0.05, 0.6, 1.6, "%.2f")
+        BarStepper(p, "Buttons", "How many buttons this bar shows", b, "buttons", 1, 1, 12, "%d")
+        -- Columns: at most the button count (a row can't be wider than the bar has buttons)
+        local function Cols()
+            local c, n = BarGet(b, "cols"), BarGet(b, "buttons")
+            if type(c) ~= "number" then return c end
+            if type(n) == "number" and n >= 1 and c > n then return n end
+            return c
+        end
+        local function ColsAvailable()
+            local a, why = BarsAvailable()
+            if not a then return false, why end
+            if isArc() then return false, "Only used by the grid layout" end
+            return true
+        end
+        Stepper(p, "Columns", "Buttons per row in the grid layout (1 = vertical)", Cols, "%d", function(dir)
+            local cur, n = Cols(), BarGet(b, "buttons")
+            if type(cur) ~= "number" then return end
+            BarSet(b, "cols", Clamp(cur + dir, 1, type(n) == "number" and math.max(1, math.min(12, n)) or 12))
+        end, ColsAvailable)
+        BarStepper(p, "Button size", "Button width and height", b, "size", 2, 28, 56, "%d")
+        BarStepper(p, "Spacing", "Gap between buttons", b, "spacing", 1, 0, 16, "%d")
+        BarStepper(p, "Scale", "Size of the whole bar", b, "scale", 0.05, 0.6, 1.6, "%.2f")
         if b == 5 then
             ChoiceRow(p, "Layout", "Grid rows or an arc above your main bar", 150,
                 function() return isArc() and "Arc" or "Grid" end,
@@ -838,7 +857,7 @@ local function BuildActionBars(p)
 
     Header(p, "Positions")
     ButtonRow(p, {
-        { "Reset bar positions", 170,
+        { "Reset bars to defaults", 170,
           function() Confirm("Reset the SAO action bars' positions and layouts?", "bars reset") end },
     })
 end

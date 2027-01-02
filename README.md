@@ -69,7 +69,7 @@ changelog any time.
 - `/sao minimap` – show/hide the minimap button
 - `/sao changelog` (or `/sao news`) – what's new in this version
 - `/sao errors` – list Lua errors this addon has caused (`/sao clearerrors` resets the log)
-- `/sao reset` – reset positions and scale
+- `/sao reset` – reset positions and scale (SAO action bars: positions only)
 - `/sao debug` – report what the debuff scan sees (works in combat)
 
 Frames lock themselves automatically when combat starts.
@@ -123,7 +123,8 @@ stealth and vehicles like the default main bar; bars 2-4 use the Bottom Left / R
 bar 5 (Bottom Right slots) sits in an arc. Keybinds and drag & drop work as usual. Procs glow cyan, icons
 turn red out of range and blue when you're short on mana, and cooldowns count down in seconds. Turn them on
 in Settings > Action Bars (reloads the UI), where each bar's buttons, columns, size, spacing, scale and
-layout can be changed; drag the bars in `/sao unlock`. They stay off while Bartender, Dominos or ElvUI's
+layout (grid with any rows or columns, or arc) can be changed; drag the bars in `/sao unlock`.
+`/sao reset` puts the bars back in their default spots (positions only). They stay off while Bartender, Dominos or ElvUI's
 action bars are loaded.
 
 ## Flight timer

@@ -7,8 +7,8 @@ local ADDON, ns = ...
 -- (texcoords 0.08-0.92, the round icon mask removed) with a faint 1 px outline. Blizzard's slot
 -- art is set to alpha 0 (UpdateButtonArt is hooked too, though Mainline only calls it from
 -- OnLoad). Blizzard's round spell FX (cast / interrupt / target reticle) are alpha 0, the
--- quick-keybind highlight is sized to the button and the assisted-combat highlight is a
--- square outline. An equipped item gets a thin green inner line (mirrors btn.Border). Hotkey
+-- quick-keybind highlight is sized to the button, and both assisted-combat cues (the rotation
+-- frame and the "next cast" ants, AssistedCombatHighlightFrame) are square outlines. An equipped item gets a thin green inner line (mirrors btn.Border). Hotkey
 -- top-right, count bottom-right (SAO font), macro name hidden, subtle highlight / pushed,
 -- cyan outline while checked. Cooldown numbers are the Cooldown frame's own countdown (the
 -- client formats it, so it works when the cooldown is secret); we only restyle its font.
@@ -30,10 +30,11 @@ local ADDON, ns = ...
 --            CVar for every action button).
 --
 -- Rules kept here: no SetPoint/Show/Hide/SetAttribute/SetScale on the buttons or headers; only
--- the buttons' regions (textures / font strings), their non-protected child frames (cooldowns)
--- and our own mouse-disabled overlay frames are touched. Blizzard code is only hooked with
--- hooksecurefunc (global functions, the spell alert manager, and per-button instance methods
--- that Mixin copied onto our own buttons); no Blizzard method is ever called to refresh them.
+-- the buttons' regions (textures / font strings), their non-protected child frames (cooldowns,
+-- the assisted-combat frames) and our own mouse-disabled overlay frames are touched. Blizzard code is only hooked with
+-- hooksecurefunc (global functions, the spell alert / assisted combat managers, and per-button
+-- instance methods that Mixin copied onto our own buttons); no Blizzard method is ever called
+-- to refresh them.
 -- Our data lives in a local table keyed by button, never in fields on the button.
 
 local ACCENT_R, ACCENT_G, ACCENT_B = 0.40, 0.85, 1.00 -- same accent as the stance bar / meter
@@ -76,11 +77,13 @@ local function Font(fs, size)
     fs:SetShadowColor(0, 0, 0, 0.8)
 end
 
--- Alpha from a yes/no that may be secret. Unknown (secret with no API) -> `no`.
-local function AlphaBool(obj, v, yes, no)
+-- Alpha from a yes/no that may be secret. Unknown (secret, and SetAlphaFromBoolean missing or
+-- failing) -> `unknown` (default `yes`); the tints pass 0 so an unknown value shows nothing.
+local function AlphaBool(obj, v, yes, no, unknown)
     if IsSecret(v) then
         if obj.SetAlphaFromBoolean and pcall(obj.SetAlphaFromBoolean, obj, v, yes, no) then return end
-        obj:SetAlpha(no)
+        if unknown == nil then unknown = yes end
+        obj:SetAlpha(unknown)
     elseif v then
         obj:SetAlpha(yes)
     else
@@ -307,8 +310,6 @@ local function PlaceHotkey(btn)
     hk:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, -2)
 end
 
-local function InCombat() return InCombatLockdown ~= nil and InCombatLockdown() end
-
 local function BarSpacing(bar)
     local db = DB()
     local s = db and db.saoBars
@@ -369,14 +370,18 @@ end
 -- Assisted-combat rotation highlight (created lazily by Blizzard's
 -- UpdateAssistedCombatRotationFrame, which Update calls): its round art goes to alpha 0 and a
 -- square SAO outline drawn in the frame takes its place (dim while idle, bright in combat via
--- ActiveFrame), so Blizzard still decides when it shows.
-local function AssistLevel(f, btn)
-    if not InCombat() then f:SetFrameLevel(btn:GetFrameLevel() + 3) end
+-- ActiveFrame), so Blizzard still decides when it shows. The frame is a plain Frame
+-- (ActionBarButtonAssistedCombatRotationTemplate, no secure template), so it is placed even in
+-- combat; only the button under it is protected.
+local function PlaceAssist(f, btn)
+    f:ClearAllPoints()
+    f:SetAllPoints(btn)
+    f:SetFrameLevel(btn:GetFrameLevel() + 3)
 end
 
 local function OnAssistEvent(self)
     local btn = self:GetParent()
-    if btn and data[btn] then AssistLevel(self, btn) end -- after its own PEW / regen handling
+    if btn and data[btn] then PlaceAssist(self, btn) end -- after its own PEW / regen handling
 end
 
 local function StyleAssisted(btn, d, relayout)
@@ -398,16 +403,26 @@ local function StyleAssisted(btn, d, relayout)
             f:HookScript("OnEvent", OnAssistEvent)
         end
     end
-    if relayout and not InCombat() then
-        f:ClearAllPoints()
-        f:SetAllPoints(btn)
-        AssistLevel(f, btn)
-    end
+    if relayout then PlaceAssist(f, btn) end
+end
+
+-- Assisted-combat "next cast" highlight (AssistedCombatManager:SetAssistedHighlightFrameShown
+-- creates it lazily: a 66x66 ants flipbook centred on the button, spilling over neighbours).
+-- The flipbook goes to alpha 0 and a square outline drawn in that frame (anchored to the
+-- button) replaces it, so Blizzard's Show/Hide still drives it. Plain Frame: safe in combat.
+local function StyleHighlight(btn, d)
+    local f = btn.AssistedCombatHighlightFrame
+    if not f or d.hlF == f then return end
+    d.hlF = f
+    Hide0(f.Flipbook)
+    Tint(Outline(f, btn, 2, "OVERLAY", 7), ASSIST_R, ASSIST_G, ASSIST_B, 1)
+    Tint(Outline(f, btn, 1, "OVERLAY", 7), ASSIST_R, ASSIST_G, ASSIST_B, 0.5)
+    f:SetFrameLevel(btn:GetFrameLevel() + 3) -- Blizzard's end-caps level may sit under our frame
 end
 
 -- Blizzard's per-button spell effects are round; the SAO square has its own cues.
--- The cast / interrupt / target-reticle frames keep running (so SpellCastAnimFrame's OnHide,
--- which restores the swipe, still fires - see OnCastAnimHide) but are invisible.
+-- The cast / interrupt / target-reticle frames keep running but are invisible; since the cast
+-- fill is hidden, the swipe Blizzard turns off for casts is put back (OnCastAnim*).
 local function StyleFx(btn, d, relayout)
     Hide0(btn.SpellCastAnimFrame)
     Hide0(btn.InterruptDisplay)
@@ -418,6 +433,7 @@ local function StyleFx(btn, d, relayout)
         qk:SetAllPoints(btn)
     end
     StyleAssisted(btn, d, relayout)
+    StyleHighlight(btn, d)
 end
 
 -- Equipped item: Blizzard's Update shows btn.Border (alpha 0 here) for IsEquippedAction.
@@ -505,20 +521,20 @@ end
 local function OnRange(btn, checksRange, inRange)
     local d = data[btn]
     if not d then return end
-    AlphaBool(d.rangeF, checksRange, 1, 0)
-    AlphaBool(d.rangeT, inRange, 0, RANGE_A)
+    AlphaBool(d.rangeF, checksRange, 1, 0, 0)
+    AlphaBool(d.rangeT, inRange, 0, RANGE_A, 0)
 end
 
 -- Fresh range query (used by BarsApplyCues; events keep it current afterwards).
 local function QueryRange(btn, d)
     local f = (C_ActionBar and C_ActionBar.IsActionInRange) or IsActionInRange
     local action = btn.action
-    if not f or action == nil or IsSecret(action) then d.rangeF:SetAlpha(0) return end
+    if not f or IsSecret(action) or action == nil then d.rangeF:SetAlpha(0) return end
     local ok, r = pcall(f, action)
     if not ok then d.rangeF:SetAlpha(0) return end
     if IsSecret(r) then
         d.rangeF:SetAlpha(1)
-        AlphaBool(d.rangeT, r, 0, RANGE_A)
+        AlphaBool(d.rangeT, r, 0, RANGE_A, 0)
     elseif r == nil then
         d.rangeF:SetAlpha(0) -- no range check for this action
     else
@@ -541,12 +557,12 @@ local function OnUsable(btn, _, _, notEnoughMana)
     local m = notEnoughMana
     if not IsSecret(m) and m == nil then
         local action = btn.action
-        if action == nil or IsSecret(action) then d.manaT:SetAlpha(0) return end
+        if IsSecret(action) or action == nil then d.manaT:SetAlpha(0) return end
         local ok, _, noMana = UsableCall(action)
         if not ok then d.manaT:SetAlpha(0) return end
         m = noMana
     end
-    AlphaBool(d.manaT, m, MANA_A, 0)
+    AlphaBool(d.manaT, m, MANA_A, 0, 0)
 end
 
 -- Tints only over a visible icon (Blizzard hides the icon on empty slots) and when enabled.
@@ -562,6 +578,7 @@ local function OnUpdateHook(btn)
         SyncTintFrames(btn, d)
         SyncEquip(btn, d)
         StyleAssisted(btn, d) -- Update may just have created it
+        StyleHighlight(btn, d)
     end
 end
 
@@ -570,7 +587,7 @@ local function OnSetChecked(btn)
     if not d then return end
     local c = btn:GetChecked()
     if IsSecret(c) then
-        for i = 1, #d.check do AlphaBool(d.check[i], c, 1, 0) end
+        for i = 1, #d.check do AlphaBool(d.check[i], c, 1, 0, 0) end
     else
         SetAllAlpha(d.check, c and 1 or 0)
     end
@@ -591,12 +608,22 @@ local function OnCdNumbers(btn)
     if d then ApplyCdText(btn, d) end
 end
 
--- Blizzard's casting animation turns the swipe off while casting and puts it back to 0.64
--- when it hides; ours is darker.
-local function OnCastAnimHide(self)
-    local btn = self:GetParent()
+-- Swipe colour: PlaySpellCastAnim sets it to alpha 0 for casts / channels / empowers (the
+-- cast fill shows progress instead - hidden here, so the GCD would vanish); SpellCastAnimFrame's
+-- OnHide (reached from StopSpellCastAnim, the end burst and interrupts) puts back 0.64. Those
+-- are the only two setters on action buttons; both get our darker swipe back right after.
+local function RestoreSwipe(btn)
     local cd = btn and data[btn] and btn.cooldown
-    if cd then cd:SetSwipeColor(0, 0, 0, SWIPE_A) end
+    if cd and cd.SetSwipeColor then pcall(cd.SetSwipeColor, cd, 0, 0, 0, SWIPE_A) end
+end
+
+local function OnCastAnimPlay(btn) RestoreSwipe(btn) end
+
+local function OnCastAnimHide(self) RestoreSwipe(self:GetParent()) end
+
+local function OnHighlightShown(_, btn)
+    local d = btn and data[btn]
+    if d then StyleHighlight(btn, d) end
 end
 
 local function InstallGlobalHooks()
@@ -609,6 +636,16 @@ local function InstallGlobalHooks()
     if ActionButton_UpdateCooldownNumberHidden then
         hooksecurefunc("ActionButton_UpdateCooldownNumberHidden", OnCdNumbers)
     end
+    local acm = AssistedCombatManager -- creates AssistedCombatHighlightFrame here, lazily
+    if acm and acm.SetAssistedHighlightFrameShown then
+        hooksecurefunc(acm, "SetAssistedHighlightFrameShown", OnHighlightShown)
+    end
+end
+
+-- One styling step with its own error boundary (a failure doesn't skip the rest).
+local function Try(where, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then LogErr(where, err) end
 end
 
 local function HookMethod(btn, name, fn)
@@ -654,28 +691,33 @@ function ns.BarsStyleButton(btn, barIndex, i)
         BuildDecor(btn, d)
         data[btn] = d
         list[#list + 1] = btn
-        -- cooldowns cover the full icon (template insets them 2-3 px for the round art) and
-        -- get their own level over the tints; proc geometry from the bar spacing; Blizzard FX
-        LayoutFx(btn, d)
-        Resize(btn, d)
-        PlaceHotkey(btn)
-        ApplyCdText(btn, d)
 
+        -- hooks first: the restyle branch never installs them, so a later failure must not
+        -- leave the button unhooked
         HookMethod(btn, "UpdateButtonArt", OnButtonArt)
         HookMethod(btn, "UpdateHotkeys", OnHotkeys)
         HookMethod(btn, "UpdateUsable", OnUsable)
         HookMethod(btn, "Update", OnUpdateHook)
         HookMethod(btn, "SetChecked", OnSetChecked)
+        HookMethod(btn, "PlaySpellCastAnim", OnCastAnimPlay)
         if btn.SpellCastAnimFrame and btn.SpellCastAnimFrame.HookScript then
-            btn.SpellCastAnimFrame:HookScript("OnHide", OnCastAnimHide)
+            Try("hook cast OnHide", btn.SpellCastAnimFrame.HookScript, btn.SpellCastAnimFrame,
+                "OnHide", OnCastAnimHide)
         end
 
-        SyncTintFrames(btn, d)
-        SyncEquip(btn, d)
-        OnSetChecked(btn)
-        OnUsable(btn)
-        QueryRange(btn, d)
-        SyncProc(btn, d)
+        -- cooldowns cover the full icon (template insets them 2-3 px for the round art) and
+        -- get their own level over the tints; proc geometry from the bar spacing; Blizzard FX
+        local tag = " " .. tostring(barIndex) .. "/" .. tostring(i)
+        Try("layout" .. tag, LayoutFx, btn, d)
+        Try("resize" .. tag, Resize, btn, d)
+        Try("hotkey" .. tag, PlaceHotkey, btn)
+        Try("cd text" .. tag, ApplyCdText, btn, d)
+        Try("tints" .. tag, SyncTintFrames, btn, d)
+        Try("equip" .. tag, SyncEquip, btn, d)
+        Try("checked" .. tag, OnSetChecked, btn)
+        Try("usable" .. tag, OnUsable, btn)
+        Try("range" .. tag, QueryRange, btn, d)
+        Try("proc" .. tag, SyncProc, btn, d)
     end)
     if not ok then LogErr("button " .. tostring(barIndex) .. "/" .. tostring(i), err) end
 end
@@ -713,6 +755,7 @@ function ns.BarsApplyCues()
             QueryRange(btn, d)
             SyncProc(btn, d)
             ApplyCdText(btn, d)
+            StyleHighlight(btn, d) -- created lazily by AssistedCombatManager
         end)
         if not ok then LogErr("cues", err) end
     end

@@ -30,7 +30,8 @@ local ADDON, ns = ...
 -- are parked under a hidden frame of ours (SetParent only, out of combat) while the module is
 -- on; a /reload with the module off gives them back untouched. Keys bound to ACTIONBUTTONn /
 -- MULTIACTIONBAR<x>BUTTONn are pointed at our buttons with override bindings (keys of disabled
--- bars / hidden button slots at a do-nothing secure button, so they never reach the parked bars).
+-- bars / hidden button slots at a do-nothing secure button, so they never reach the parked bars;
+-- bar 1 can't be disabled and ACTIONBUTTON1-12 always go to its own 12 buttons - see SNIPPET_VIS).
 -- Anything protected (headers, buttons, bindings, parking) only changes out of combat;
 -- changes asked for in combat are queued for PLAYER_REGEN_ENABLED.
 
@@ -107,6 +108,9 @@ local function Settings()
             if s[b][k] == nil and k ~= "point" then s[b][k] = v end
         end
     end
+    -- bar 1 carries the vehicle / override / possess / skyriding abilities: never disabled
+    -- (an old save or a slash command could have turned it off)
+    s[1].enabled = true
     return s
 end
 
@@ -150,7 +154,8 @@ local combat = false   -- between PLAYER_REGEN_DISABLED and _ENABLED (DISABLED f
 local bars = {}       -- [b] = { header, buttons = {}, mover, ... }
 local allButtons = {}
 local leaveBtn
-local pending = { layout = {}, bindings = false, grid = false, indices = false, park = false, reset = false }
+local pending = { layout = {}, bindings = false, grid = false, indices = false, park = false, reset = false,
+                  resetPos = false }
 local bindSig = {}
 local blizzHome = {}  -- parked Blizzard frame -> its old parent
 local Layout, ApplyBindings, RefreshGrid, ApplyFade -- forward
@@ -203,6 +208,12 @@ end
 -- Show a button when its slot has an action or the grid is on. Vehicle / override / possess /
 -- temporary shapeshift bars ("special") always show their first six buttons, like Blizzard's
 -- override bar, because their slots can fill in a moment after the swap (possibly in combat).
+-- Buttons past the bar's count ("trimmed", i > sao-count) are hidden AND have their "type" /
+-- "typerelease" attributes cleared, so a key bound to one (bar 1's ACTIONBUTTON keys always
+-- point at bar 1's own 12 buttons) does nothing: the template's secure click reads "type".
+-- On bar 1's special pages and the bonus bar 5 page (skyriding, "sao-full") all 12 buttons
+-- count, so none of those abilities is lost to a trimmed bar; the extra ones sit in a row
+-- beside the bar (LayoutBar) and get type "action" back.
 local SNIPPET_VIS = [[
     local grid = (self:GetAttribute("sao-grid") or 0) > 0
     local grab = self:GetAttribute("state-grab")
@@ -210,17 +221,23 @@ local SNIPPET_VIS = [[
     local n = self:GetAttribute("sao-count") or 12
     local page = self:GetAttribute("sao-page") or 1
     local special = self:GetAttribute("sao-special") == 1
+    local lim = n
+    if special or self:GetAttribute("sao-full") == 1 then lim = 12 end
     for i = 1, 12 do
         local btn = self:GetFrameRef("b" .. i)
         if btn then
             local show = false
-            if i <= n then
+            if i <= lim then
                 if grid or (special and i <= 6) or not HasAction then
                     show = true
                 elseif HasAction((page - 1) * 12 + i) then
                     show = true
                 end
             end
+            local t, tr = "", "" -- empty type: the button does nothing (always a valid attribute value)
+            if i <= lim then t, tr = "action", "actionrelease" end
+            if btn:GetAttribute("type") ~= t then btn:SetAttribute("type", t) end
+            if btn:GetAttribute("typerelease") ~= tr then btn:SetAttribute("typerelease", tr) end
             if show then btn:Show() else btn:Hide() end
         end
     end
@@ -230,7 +247,8 @@ local SNIPPET_VIS = [[
 -- attribute ("sao-page-<name>", set out of combat from the game's own bar indices).
 local SNIPPET_PAGE = [[
     local p = tonumber(newstate)
-    local special = 0
+    local special, full = 0, 0
+    if p and p == self:GetAttribute("sao-page-bonus5") then full = 1 end
     if not p then
         if newstate == "prowl" then
             p = self:GetAttribute("sao-page-prowl") or 8
@@ -243,12 +261,13 @@ local SNIPPET_PAGE = [[
             if not any then p = self:GetAttribute("sao-page-prowlbase") or 7 end
         else
             p = self:GetAttribute("sao-page-" .. newstate)
-            special = 1
+            special, full = 1, 1
         end
     end
     p = p or 1
     self:SetAttribute("sao-page", p)
     self:SetAttribute("sao-special", special)
+    self:SetAttribute("sao-full", full)
     self:SetAttribute("actionpage", p)
     for i = 1, 12 do
         local btn = self:GetFrameRef("b" .. i)
@@ -282,6 +301,7 @@ local function ApplyIndices()
     h:SetAttribute("sao-page-possess", base + 5) -- possess uses bonus bar 5
     h:SetAttribute("sao-page-prowl", base + 2)
     h:SetAttribute("sao-page-prowlbase", base + 1)
+    h:SetAttribute("sao-page-bonus5", base + 5) -- [bonusbar:5] (skyriding): all 12 buttons count
 end
 
 -- Same precedence as Blizzard's main bar: vehicle > override > possess > temporary
@@ -354,6 +374,7 @@ local function ApplyPos(b)
 end
 
 local PlaceHandle -- forward (mover section below)
+local PlaceAround -- forward: bar 1's extra buttons and leave-vehicle button (LayoutBar section)
 
 local function StopDrag(b)
     local bar = bars[b]
@@ -366,6 +387,7 @@ local function StopDrag(b)
     if db and db.snap and ns.SnapToGrid and not InCombat() then pcall(ns.SnapToGrid, bar.header) end
     SavePos(b)
     if PlaceHandle then pcall(PlaceHandle, b) end
+    if PlaceAround then pcall(PlaceAround, b) end
 end
 
 -- The mover is two parts: a frame over the buttons that only draws (1 px dashed outline and a
@@ -423,7 +445,9 @@ local function CreateMover(b)
     m:Hide()
     bar.mover = m
     -- arrow-key nudging (SAOFrames.lua's ns.NudgeFrame moves the header's UIParent point)
-    h.saoNudgeSave = function() SavePos(b); pcall(PlaceHandle, b) end
+    h.saoNudgeSave = function() SavePos(b); pcall(PlaceHandle, b); pcall(PlaceAround, b) end
+    -- SAOFrames.lua's click-away deselect treats clicks on these as inside the selection
+    h.saoHitFrames = { hd }
 end
 
 -- Size the handle and put it above the bar, or below it when there is no room above.
@@ -470,6 +494,7 @@ end
 ---------------------------------------------------------------------------
 
 local function Enabled(b)
+    if b == 1 then return true end -- bar 1 is never disabled
     local s = Settings()
     return s and s[b] and s[b].enabled ~= false
 end
@@ -570,7 +595,14 @@ local function CreateLeaveButton()
     local w = CreateFrame("Frame", "SAOFrames_LeaveVehicle", UIParent, "SecureHandlerStateTemplate")
     w:SetSize(32, 32)
     w:SetFrameStrata("MEDIUM")
+    w:SetClampedToScreen(true)
     w:EnableMouse(false)
+    -- default anchor (PlaceLeaveButton moves it next to bar 1 once bar 1 is laid out)
+    if bars[1] then
+        w:SetPoint("BOTTOMLEFT", bars[1].header, "BOTTOMRIGHT", 10, 0)
+    else
+        w:SetPoint("BOTTOM", UIParent, "BOTTOM", 300, 80)
+    end
     local b = CreateFrame("Button", "SAOFrames_LeaveVehicleButton", w)
     b:SetAllPoints(w)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -631,16 +663,32 @@ local function CreateLeaveButton()
     leaveBtn = w
 end
 
--- Size and place the wrapper (protected: out of combat only).
+-- Bar 1's right edge in UIParent units (nil if not resolved yet).
+local function RightInUI(h)
+    local r, es, ues = h:GetRight(), h:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    if not (r and es and ues and ues > 0) then return nil end
+    return r * es / ues
+end
+
+-- Size and place the wrapper (protected: out of combat only): 10 px right of bar 1, or left
+-- of it when there is no room on the right; clamped to the screen either way.
 local function PlaceLeaveButton()
     if not (leaveBtn and bars[1]) or InCombat() then return end
     local h = bars[1].header
     local s = Settings()
     local size = math.floor(((s and s[1].size) or 40) * 0.8 + 0.5)
+    local sc = h:GetScale()
+    if not sc or sc <= 0 then sc = 1 end
     leaveBtn:SetSize(size, size)
-    leaveBtn:SetScale(h:GetScale())
+    leaveBtn:SetScale(sc)
+    leaveBtn:SetClampedToScreen(true)
     leaveBtn:ClearAllPoints()
-    leaveBtn:SetPoint("BOTTOMLEFT", h, "BOTTOMRIGHT", 10, 0)
+    local right, uiRight = RightInUI(h), UIParent:GetRight()
+    if right and uiRight and right + math.max(40, 10 + size * sc) > uiRight then
+        leaveBtn:SetPoint("BOTTOMRIGHT", h, "BOTTOMLEFT", -10, 0)
+    else
+        leaveBtn:SetPoint("BOTTOMLEFT", h, "BOTTOMRIGHT", 10, 0)
+    end
     local b = leaveBtn.button
     if b and b.cross then
         local len, thick = size * 0.62, math.max(2, math.floor(size / 14 + 0.5))
@@ -702,13 +750,44 @@ RefreshGrid = function()
     end
 end
 
+-- Bar 1's buttons past its count show on special pages / skyriding (SNIPPET_VIS): one row
+-- of them right above the bar (below it when there's no room above), left-aligned (right-
+-- aligned when the row would run off the right edge). The holder keeps the size of the n
+-- normal buttons. Then the leave-vehicle button. Out of combat only (positions are static).
+PlaceAround = function(b)
+    if b ~= 1 or InCombat() then return end
+    local bar, s = bars[1], Settings()
+    if not (bar and s and bar.n) then PlaceLeaveButton() return end
+    local h, cfg, n, W, H = bar.header, s[1], bar.n, bar.W, bar.H
+    local size, sp = cfg.size, cfg.spacing
+    local cnt = MAX_BUTTONS - n
+    if cnt > 0 then
+        local rowW = cnt * size + (cnt - 1) * sp
+        local es, ues = h:GetEffectiveScale(), UIParent:GetEffectiveScale()
+        local f = (es and ues and ues > 0) and es / ues or 1
+        local top, left, uiTop, uiRight = h:GetTop(), h:GetLeft(), UIParent:GetTop(), UIParent:GetRight()
+        local below = top and uiTop and (top + sp + size) * f > uiTop
+        local x0 = 0
+        if left and uiRight and (left + rowW) * f > uiRight then x0 = W - rowW end
+        local y = below and -(sp + size / 2) or (H + sp + size / 2)
+        for k = 1, cnt do
+            local btn = bar.buttons[n + k]
+            if btn then
+                btn:ClearAllPoints()
+                btn:SetPoint("CENTER", h, "BOTTOMLEFT", x0 + (k - 1) * (size + sp) + size / 2, y)
+            end
+        end
+    end
+    PlaceLeaveButton()
+end
+
 local function LayoutBar(b)
     local bar, s = bars[b], Settings()
     if not (bar and s) then return end
     if InCombat() then pending.layout[b] = true return end
     pending.layout[b] = nil
     local h, cfg = bar.header, s[b]
-    if not Enabled(b) then
+    if b ~= 1 and not Enabled(b) then -- (bar 1 is never disabled)
         pcall(UnregisterStateDriver, h, "visibility")
         h:Hide()
         ShowMover(b, false)
@@ -729,12 +808,13 @@ local function LayoutBar(b)
         end
     end
     h:SetAttribute("sao-count", n)
+    bar.n, bar.W, bar.H = n, W, H
     ApplyPos(b)
     pcall(RegisterStateDriver, h, "visibility", VisibilityConditions(b))
     if bar.mover then Dashes(bar.mover, math.floor(W + 0.5), math.floor(H + 0.5)) end
     ShowMover(b, unlocked)
     RunVis(b)
-    if b == 1 then PlaceLeaveButton() end
+    if b == 1 then PlaceAround(1) end
     if ns.BarsOnLayout then
         local ok, err = pcall(ns.BarsOnLayout, h, b)
         if not ok then LogErr("on layout", err) end
@@ -771,7 +851,7 @@ end
 -- release an up click, and its secure click handler fires on the one the
 -- ActionButtonUseKeyDown CVar picks - same as Blizzard's buttons. EVERY key of every bar's
 -- binding set is overridden while the module is on: keys of a disabled bar, or of buttons
--- past the bar's button count, go to a do-nothing secure button of ours (the "sink") -
+-- past the bar's button count on bars 2-5, go to a do-nothing secure button of ours (the "sink") -
 -- otherwise they would fall through to Blizzard's parked bars, whose ActionButtonDown /
 -- MultiActionButtonDown use the action without checking that the button is shown. (An
 -- override binding replaces the key's command whether or not its target reacts, so the sink
@@ -805,6 +885,9 @@ ApplyBindings = function()
             if not (b == 1 and pet) and GetBindingKey and SetOverrideBindingClick then
                 local on = Enabled(b)
                 local n = math.min((s and s[b].buttons) or MAX_BUTTONS, MAX_BUTTONS)
+                -- bar 1: always its own 12 buttons (special pages use all 12; a trimmed
+                -- button's cleared "type" makes its key do nothing in the normal state)
+                if b == 1 then on, n = true, MAX_BUTTONS end
                 for i = 1, MAX_BUTTONS do
                     local target = (on and i <= n and bar.buttons[i]) and bar.buttons[i]:GetName() or sinkName
                     if target then
@@ -993,6 +1076,7 @@ function ns.BarsSet(b, key, value)
     end
     b = tonumber(b)
     if not (b and BAR_DEFAULTS[b]) then return false end
+    if b == 1 and key == "enabled" then return value == true end -- bar 1 can't be disabled
     local valid = BAR_VALID[key]
     local v = valid and valid(value)
     if v == nil then return false end
@@ -1029,6 +1113,34 @@ function ns.BarsReset()
         ApplyBindings()
     end
     return true
+end
+
+-- Only the saved positions (point) of every bar, back to the defaults.
+function ns.BarsResetPositions()
+    local s = Settings()
+    if not s then return end
+    if active and initDone and InCombat() then
+        pending.resetPos = true
+        Print("action bar positions reset after combat.")
+        return "queued"
+    end
+    pending.resetPos = false
+    for b = 1, NUM_BARS do s[b].point = nil end
+    if active and initDone then
+        for b = 1, NUM_BARS do
+            if bars[b] then
+                pcall(ApplyPos, b)
+                if PlaceHandle then pcall(PlaceHandle, b) end
+            end
+        end
+        pcall(PlaceAround, 1)
+    end
+    return true
+end
+
+-- True only when the module built its bars this session (enabled at login and not blocked).
+function ns.BarsActive()
+    return (active and initDone and bars[1] ~= nil) and true or false
 end
 
 function ns.BarsSetLocked(locked)
@@ -1075,6 +1187,7 @@ local function Init()
     end
     local okL, errL = pcall(CreateLeaveButton)
     if not okL then LogErr("leave vehicle button", errL) end
+    pcall(PlaceLeaveButton) -- (Layout places it again beside bar 1)
     initDone = true
     ParkBlizzard()
     Layout()
@@ -1127,6 +1240,7 @@ ev:SetScript("OnEvent", function(_, event)
         elseif event == "PLAYER_REGEN_ENABLED" then
             combat = false
             if pending.reset and ns.BarsReset() ~= "queued" then Print("action bars reset.") end
+            if pending.resetPos and ns.BarsResetPositions() ~= "queued" then Print("action bar positions reset.") end
             if pending.park then ParkBlizzard() end
             if pending.indices then ApplyIndices() end
             for b in pairs(pending.layout) do Layout(b) end

@@ -6,8 +6,9 @@ ns.CHANGELOG_TEXT = [=[
   • Rare markers no longer get stuck on normal mobs or players after a rare's nameplate is reused.
   • The RARE tag and the rare SYSTEM NOTICE are much easier to read (plain font, no heavy outline).
   • Flight timer: about 40 more known routes from InFlight's latest data, including Hyjal (Nordrassil) and the new Forever flight points, so fewer flights say "learning".
+  • Clicking the rare alert no longer triggers a "blocked action" error: the skull is now placed by the click itself.
 |cffffffffNEW|r
-  • Full SAO action bars (opt-in): five bars with SAO styling, grid / vertical / arc layouts, automatic paging for forms, stances and stealth, vehicle bars, keybinds and drag & drop, cyan proc glow, range and mana tints, cooldown numbers and an optional out-of-combat fade. Turn it on in Settings > Action Bars (reloads the UI); stays off while Bartender, Dominos or ElvUI bars are loaded.
+  • Full SAO action bars (opt-in): five bars with SAO styling, grid (any rows or columns) or arc layouts, automatic paging for forms, stances and stealth, vehicle bars, keybinds and drag & drop, cyan proc glow, range and mana tints, cooldown numbers and an optional out-of-combat fade. Turn it on in Settings > Action Bars (reloads the UI); stays off while Bartender, Dominos or ElvUI bars are loaded.
   • Better frame snapping while unlocked: frames snap to equal gaps between neighbours (with a "24 px" guide), the pull is gentler and less jumpy, and holding Alt while dragging places a frame freely. Click a frame, then nudge it with the arrow keys (Shift: 10 px, Esc: deselect); a readout shows its position from the screen centre. The SNAP button shows the grid size with - / + buttons beside it.
   • Alliance / Horde crest on player targets and focus, plus an optional race name (/sao faction, /sao race) - no more trying to heal the wrong faction.
   • Show yourself in the frames: your own frame at the top of the party column (optional) and a switch to leave yourself out of the raid frames (/sao partyself, /sao raidself).
@@ -21,6 +22,7 @@ ns.CHANGELOG_TEXT = [=[
 |cffffffffNEW COMMANDS|r
   • |cffffd27f/sao leader|r, |cffffd27f/sao faction|r, |cffffd27f/sao race|r, |cffffd27f/sao partyself|r, |cffffd27f/sao raidself|r, |cffffd27f/sao partypets|r, |cffffd27f/sao raidpets|r, |cffffd27f/sao targetcast|r, |cffffd27f/sao focuscast|r, |cffffd27f/sao stance|r, |cffffd27f/sao totems|r, |cffffd27f/sao whisper|r, |cffffd27f/sao whispertest|r
   • |cffffd27f/sao bars|r turns the SAO action bars on or off (takes effect after a /reload); |cffffd27f/sao bars fade|r, |cffffd27f/sao bars grid|r, |cffffd27f/sao bars reset|r
+  • |cffffd27f/sao reset|r also puts the SAO action bars back in their default spots (positions only; |cffffd27f/sao bars reset|r resets their layouts too)
   • |cffffd27f/sao castbar|r now cycles SAO / Blizzard / none (or |cffffd27f/sao castbar sao||blizzard||none|r)
 
 |cff66d9ffv1.6.4|r

@@ -2208,17 +2208,15 @@ local function RareNotice(u, kind)
             btn:RegisterForClicks("AnyUp", "AnyDown")
             btn:Hide()
             btn:SetScript("PostClick", function(self, _, down)
-                -- Registered for down AND up, but the secure action runs on only one of them
-                -- (ActionButtonUseKeyDown); act on that one, and skull once per notice:
-                -- setting the same marker twice clears it (and the index reads back hidden).
+                -- The skull is set by the secure macro itself (/tm): SetRaidTarget from addon
+                -- code is blocked in this client. Registered for down AND up, but the secure
+                -- action runs on only one of them (ActionButtonUseKeyDown); on that pass, switch
+                -- the macro to target-only so a second click doesn't toggle the skull off.
                 local useDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
                 if (down and true or false) ~= (useDown and true or false) then return end
-                if self.skulled or not SetRaidTarget or not self.rareName then return end
-                local ok, same = pcall(function() return Plain(UnitName("target")) == self.rareName end)
-                if not (ok and same) then return end
-                local idx = GetRaidTargetIndex and Plain(GetRaidTargetIndex("target"))
-                if idx ~= 8 then pcall(SetRaidTarget, "target", 8) end
+                if self.skulled or not self.rareName or InCombatLockdown() then return end
                 self.skulled = true
+                self:SetAttribute("macrotext1", "/targetexact " .. self.rareName)
             end)
             notice.btn = btn
             return btn
@@ -2234,9 +2232,14 @@ local function RareNotice(u, kind)
             if not name then return end
             local b = EnsureButton()
             b:SetAttribute("type1", "macro")
-            b:SetAttribute("macrotext1", "/targetexact " .. name)
             if b.rareName ~= name then b.skulled = nil end -- a new rare: skull it again
             b.rareName = name
+            if b.skulled then
+                b:SetAttribute("macrotext1", "/targetexact " .. name)
+            else
+                -- clear first so a miss (out of range) can't skull whatever was targeted before
+                b:SetAttribute("macrotext1", "/cleartarget\n/targetexact " .. name .. "\n/tm [@target,exists,nodead] 8")
+            end
             b:Show()
             notice.hint:Show()
         end
@@ -4316,6 +4319,35 @@ end
 -- passes every other key on (SetPropagateKeyboardInput) so normal keybinds keep working.
 -- Cleared on lock (so before combat: the auto-lock runs on PLAYER_REGEN_DISABLED).
 local sel
+-- The selection's rectangle: for the party column, the union of the visible party frames
+-- (its container is sized to one panel); with `over`, whether the mouse is over one of them.
+local function SelRect(tf, over)
+    if tf ~= partyContainer then
+        if over then local ok, o = pcall(MouseIsOver, tf) return ok and o == true end
+        return Rect(tf)
+    end
+    local l, r, b, t
+    for i = 0, 4 do
+        local f = frames[i == 0 and "partyself" or ("party" .. i)]
+        local okV, vis = false, false
+        if f then okV, vis = pcall(f.IsVisible, f) end
+        if okV and vis then
+            if over then
+                local ok, o = pcall(MouseIsOver, f)
+                if ok and o == true then return true end
+            else
+                local fl, fr, fb, ft = Rect(f)
+                if fl then
+                    l, r = l and math.min(l, fl) or fl, r and math.max(r, fr) or fr
+                    b, t = b and math.min(b, fb) or fb, t and math.max(t, ft) or ft
+                end
+            end
+        end
+    end
+    if over then local ok, o = pcall(MouseIsOver, tf) return ok and o == true end
+    if not l then return Rect(tf) end
+    return l, r, b, t
+end
 ns.GRID_STEPS = { 4, 8, 12, 16, 24, 32, 48, 64, 96, 128 }
 function ns.NudgeFrame(fr, dx, dy)
     if db.locked or InCombatLockdown() or not fr then return end
@@ -4331,7 +4363,9 @@ function ns.NudgeFrame(fr, dx, dy)
     return true
 end
 
-function ns.SelectFrame(fr, keepBlock)
+-- hit: the frame that was clicked (it can sit outside `fr`: a party frame below the first
+-- panel, the target-of-target, an action bar's drag handle); clicks on it keep the selection.
+function ns.SelectFrame(fr, keepBlock, hit)
     if fr then
         fr = fr.cfg and (fr.cfg.party and partyContainer or fr.cfg.tot and frames.target) or fr
         local key = fr == partyContainer and "party" or fr == raidAnchor and "raid" or fr.cfg and fr.cfg.key
@@ -4362,12 +4396,16 @@ function ns.SelectFrame(fr, keepBlock)
             local tf = self.target
             if db.locked or InCombatLockdown() or not tf then ns.SelectFrame(nil) return end
             local okV, vis = pcall(tf.IsVisible, tf)
-            local l, r, b, t = Rect(tf)
             if not (okV and vis) then ns.SelectFrame(nil) return end -- hidden: stop taking the arrows
+            local l, r, b, t = SelRect(tf)
             if not l or (guide and guide:IsShown()) then -- dragging: the guide shows it
                 self.box:Hide(); self.readout:Hide()
+                self.cl = nil
                 return
             end
+            -- unchanged since the last frame: nothing to re-anchor
+            if l == self.cl and r == self.cr and b == self.cb and t == self.ct then return end
+            self.cl, self.cr, self.cb, self.ct = l, r, b, t
             self.box:ClearAllPoints()
             self.box:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l - 1, t + 1)
             self.box:SetSize(r - l + 2, t - b + 2)
@@ -4396,15 +4434,34 @@ function ns.SelectFrame(fr, keepBlock)
             if not InCombatLockdown() then self:SetPropagateKeyboardInput(true) end
         end)
         sel:EnableMouse(false) -- (never mouse-enabled: it covers the whole screen)
-        -- a click anywhere else ends the selection, so the arrows go back to the game
+        -- a click anywhere else ends the selection, so the arrows go back to the game; clicks
+        -- on the frame (or what selected it), the SNAP button and its - / +, or the settings
+        -- window keep it (so "change the grid size, then nudge" works)
         sel:RegisterEvent("GLOBAL_MOUSE_DOWN")
         sel:SetScript("OnEvent", function(self)
             local tf = self.target
             if not tf then return end
-            local ok, over = pcall(MouseIsOver, tf)
-            if not ok or over ~= true then ns.SelectFrame(nil) end
+            if SelRect(tf, true) then return end
+            local sb = _G.SAOFrames_SnapToggle
+            for _, f in ipairs({ self.hit or false, sb or false, sb and sb.minus or false, sb and sb.plus or false,
+                                 _G.SAOFramesOptions or false }) do
+                if f then
+                    local okV, vis = pcall(f.IsVisible, f)
+                    local ok, over = pcall(MouseIsOver, f)
+                    if okV and vis and ok and over == true then return end
+                end
+            end
+            if type(tf.saoHitFrames) == "table" then
+                for _, f in ipairs(tf.saoHitFrames) do
+                    local ok, over = pcall(MouseIsOver, f)
+                    if ok and over == true then return end
+                end
+            end
+            ns.SelectFrame(nil)
         end)
     end
+    if hit or fr ~= sel.target then sel.hit = fr and hit or nil end -- (a drag re-selects without one)
+    if fr ~= sel.target then sel.cl = nil end
     sel.target = fr
     local on = fr ~= nil and sel.SetPropagateKeyboardInput ~= nil
     -- keepBlock: Esc's own handler is deselecting; leave propagation off for that key press
@@ -4483,6 +4540,7 @@ function ns.UpdateSnapButton()
             fs:SetText(dir < 0 and "-" or "+")
             fs:SetTextColor(0.85, 0.9, 1)
             b:SetScript("OnClick", function() Step(dir) end)
+            if dir < 0 then snapBtn.minus = b else snapBtn.plus = b end -- (clicks here keep the selection)
             b:SetScript("OnEnter", function(self)
                 self.edge:SetColorTexture(1, 1, 1, 0.95)
                 GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
@@ -4682,7 +4740,7 @@ function ns.ApplyPartySelf()
             f:SetScript("OnDragStop", StopDrag)
             f.mover:SetScript("OnDragStart", function() StartDrag(f) end)
             f.mover:SetScript("OnDragStop", function() StopDrag(f) end)
-            f.mover:HookScript("OnMouseDown", function() ns.SelectFrame(f) end) -- arrow-key nudging
+            f.mover:HookScript("OnMouseDown", function(self) ns.SelectFrame(f, nil, self) end) -- arrow-key nudging
             for _, t in ipairs(f.panel) do t:SetShown(db.background) end
             f:Hide()
         else
@@ -4994,7 +5052,11 @@ local function Help()
     print("  /sao changelog   - what's new in this version")
     print("  /sao flight      - timer bar while on a flight path (now " .. (db.flightTimer ~= false and "on" or "off") .. ")")
     print("  /sao stance      - SAO stance / form bar (now " .. ((ns.IsStanceEnabled and ns.IsStanceEnabled()) and "on" or "off") .. ")")
-    print("  /sao bars        - SAO action bars (now " .. ((ns.BarsIsEnabled and ns.BarsIsEnabled()) and "on" or "off") .. ", needs /reload); bars fade / grid / reset")
+    -- the saved switch only takes effect on /reload: say so when it differs from this session
+    local barsOn = (ns.BarsIsEnabled and ns.BarsIsEnabled()) and true or false
+    local barsPending = ns.BarsActive and ((ns.BarsActive() and true or false) ~= barsOn)
+    print("  /sao bars        - SAO action bars on / off (" .. (barsOn and "on" or "off")
+        .. (barsPending and " after /reload" or "; changes need /reload") .. "); bars fade / grid / reset")
     print("  /sao totems      - SAO totem bar with timers (now " .. ((ns.IsTotemEnabled and ns.IsTotemEnabled()) and "on" or "off") .. ")")
     print("  /sao whisper     - SAO popup when someone whispers you (now " .. (db.whisperPopup ~= false and "on" or "off") .. "); /sao whispertest previews it")
     print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
@@ -5019,7 +5081,7 @@ local function Help()
     print("  /sao grid    - show grid while unlocked (now " .. (db.grid and "on" or "off") .. ")")
     print("  /sao snap    - snap dropped frames to the grid (now " .. (db.snap and "on" or "off") .. ")")
     print("  /sao gridsize <4-128>  - grid spacing (now " .. db.gridSize .. ")")
-    print("  /sao reset   - reset positions and scale")
+    print("  /sao reset   - reset positions and scale (action bars: positions only)")
     print("  /sao errors  - list errors this addon has caused (clearerrors to reset)")
     print("  /sao debug   - report what the debuff scan sees (works in combat)")
 end
@@ -5396,9 +5458,9 @@ local function HandleCommand(msg)
             local on = not ns.BarsGet(nil, "showGrid")
             ns.BarsSet(nil, "showGrid", on)
             Print("empty action slots " .. (on and "always shown." or "hidden."))
-        elseif arg == "reset" then
-            -- BarsReset returns "queued" when it has to wait for combat to end (it prints that itself)
-            if ns.BarsReset and ns.BarsReset() ~= "queued" then Print("SAO action bar positions and layouts reset.") end
+        elseif arg == "reset" then -- (refused in combat above: "bars" isn't combat-safe)
+            if ns.BarsReset then ns.BarsReset() end
+            Print("SAO action bar positions and layouts reset.")
         else
             local blocker = ns.BarsBlockedBy and ns.BarsBlockedBy()
             if blocker then
@@ -5571,17 +5633,17 @@ local function HandleCommand(msg)
     elseif cmd == "blizz" then
         db.hideBlizzard = not db.hideBlizzard
         ReloadUI()
-    elseif cmd == "reset" then
-        local queuedBars
+    elseif cmd == "reset" then -- (refused in combat above: Layout moves secure frames)
         db.pos = {}; db.scale = DEFAULTS.scale; db.raidScale = DEFAULTS.raidScale
         Layout()
-        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition", "FlightResetPosition", "StanceResetPosition", "BarsReset" }) do
+        -- action bars: positions only (their layouts stay; /sao bars reset clears those too)
+        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition", "FlightResetPosition", "StanceResetPosition", "BarsResetPositions" }) do
             if ns[fn] then
-                local ok, r = pcall(ns[fn])
-                if ok and r == "queued" then queuedBars = true end
+                local ok, err = pcall(ns[fn])
+                if not ok then LogError(fn .. ": " .. tostring(err)) end
             end
         end
-        Print(queuedBars and "positions reset (action bars after combat)." or "positions reset.")
+        Print("positions reset.")
     elseif cmd == "" or cmd == "options" or cmd == "config" then
         ToggleOptions()
     else
@@ -5960,7 +6022,7 @@ local function Init()
         f:SetScript("OnDragStop", StopDrag)
         f.mover:SetScript("OnDragStart", function() StartDrag(f) end)
         f.mover:SetScript("OnDragStop", function() StopDrag(f) end)
-        f.mover:HookScript("OnMouseDown", function() ns.SelectFrame(f) end) -- arrow-key nudging
+        f.mover:HookScript("OnMouseDown", function(self) ns.SelectFrame(f, nil, self) end) -- arrow-key nudging
         if cfg.unit ~= "player" then
             f:Hide()
         end
@@ -5996,7 +6058,7 @@ local function Init()
             pc:RegisterForDrag("LeftButton")
             pc:SetScript("OnDragStart", StartDrag)
             pc:SetScript("OnDragStop", StopDrag)
-            pc:HookScript("OnMouseDown", ns.SelectFrame) -- arrow-key nudging (hooked before the EnableMouse below)
+            pc:HookScript("OnMouseDown", function(self) ns.SelectFrame(self, nil, self) end) -- arrow-key nudging (hooked before the EnableMouse below)
             pc:EnableMouse(false) -- (drag scripts turn mouse on; only while unlocked, see below)
             for e in pairs(CAST_EVENTS) do pcall(pc.RegisterUnitEvent, pc, e, "player") end
             pc:SetScript("OnEvent", function(self, event)
@@ -6083,7 +6145,7 @@ local function Init()
     end
     raidAnchor:SetScript("OnDragStart", StartDrag)
     raidAnchor:SetScript("OnDragStop", StopDrag)
-    raidAnchor:HookScript("OnMouseDown", ns.SelectFrame) -- arrow-key nudging (mouse set by ApplyLock below)
+    raidAnchor:HookScript("OnMouseDown", function(self) ns.SelectFrame(self, nil, self) end) -- arrow-key nudging (mouse set by ApplyLock below)
 
     for _, it in ipairs({ { Layout, "layout" }, { HideBlizzard, "hide Blizzard frames" },
         { ApplyBackground, "background" }, { ApplyLock, "lock" } }) do
