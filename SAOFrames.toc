@@ -25,4 +25,6 @@ SAOFlightData.lua
 SAOFlight.lua
 SAOStance.lua
 SAOWhisper.lua
+SAOBarsStyle.lua
+SAOBars.lua
 SAOOptions.lua

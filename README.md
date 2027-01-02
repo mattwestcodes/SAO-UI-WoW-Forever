@@ -18,7 +18,7 @@ Copy the `SAOFrames` folder into `World of Warcraft\_forever_\Interface\AddOns\`
 
 ## Settings window
 Type `/sao` (or click the minimap button, SAO Frames in the minimap addon menu, or Esc > Options > AddOns)
-to open the settings. Every setting is an on/off switch with a short description, split over five tabs:
+to open the settings. Every setting is an on/off switch with a short description, split over six tabs:
 - **General** – lock/unlock, reset positions, grid and snapping, grid spacing, frame and raid frame size,
   SAO font, dark background, smooth bars, minimap button, hiding Blizzard's frames and raid tools tab.
 - **Unit Frames** – incoming heals, shields, red target bar, guild names, resting Z's, elite/rare borders,
@@ -26,6 +26,8 @@ to open the settings. Every setting is an on/off switch with a short description
 - **Nameplates** – SAO nameplates, enemy power bars, friendly player/NPC bars, dungeon friendly plates,
   click-through friendly plates, threat glow, threat-colored bars, threat role.
 - **Windows** – damage meter, chat, social button, loot rolls, loot / trade / vendor / quest windows, plus previews.
+- **Action Bars** – the optional SAO action bars: on/off, out-of-combat fade, empty slots, proc glow,
+  range / mana tints, cooldown numbers, and per bar its buttons, columns, size, spacing, scale and layout.
 - **Extras** – rare notice and chime, flight timer, debug report, command list and "What's new".
 
 Settings that reload the UI ask first. The window remembers the last tab; Escape closes it. Each switch runs
@@ -61,6 +63,8 @@ changelog any time.
 - `/sao casttime` – seconds-left counter on cast bars
 - `/sao platemana` – power bar under enemy nameplates
 - `/sao flight` – flight timer on/off
+- `/sao bars` – SAO action bars on/off (takes effect after a /reload); `/sao bars fade` – fade bars 2-5
+  out of combat; `/sao bars grid` – always show empty slots; `/sao bars reset` – bar positions and layouts back to default
 - `/sao rarenotice` / `/sao raresound` – rare SYSTEM NOTICE / its chime
 - `/sao minimap` – show/hide the minimap button
 - `/sao changelog` (or `/sao news`) – what's new in this version
@@ -112,6 +116,15 @@ colours and no realm names (`/sao dungeonplates`).
 Every cast bar can show the seconds left on the right (`/sao casttime`). Your own casts use a movable
 SAO cast bar instead of Blizzard's; drag it in `/sao unlock`. `/sao castbar` switches back to
 Blizzard's (needs a /reload).
+
+## Action bars
+Optional (off by default): five SAO-styled action bars replace Blizzard's. Bar 1 pages for forms, stances,
+stealth and vehicles like the default main bar; bars 2-4 use the Bottom Left / Right / Left bar slots and
+bar 5 (Bottom Right slots) sits in an arc. Keybinds and drag & drop work as usual. Procs glow cyan, icons
+turn red out of range and blue when you're short on mana, and cooldowns count down in seconds. Turn them on
+in Settings > Action Bars (reloads the UI), where each bar's buttons, columns, size, spacing, scale and
+layout can be changed; drag the bars in `/sao unlock`. They stay off while Bartender, Dominos or ElvUI's
+action bars are loaded.
 
 ## Flight timer
 While on a flight path, a bar shows where you're headed, the time left and your progress. Route times

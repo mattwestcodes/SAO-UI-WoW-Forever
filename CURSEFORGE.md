@@ -9,16 +9,17 @@
 - Flight timer: about 40 more known routes from InFlight's latest data, including Hyjal (Nordrassil) and the new Forever flight points, so fewer flights say "learning".
 
 ### New
+- Full SAO action bars (opt-in): five bars with SAO styling, grid / vertical / arc layouts, automatic paging for forms, stances and stealth, vehicle bars, keybinds and drag & drop, cyan proc glow, range and mana tints, cooldown numbers and an optional out-of-combat fade.
+- Better frame snapping while unlocked: frames snap to equal gaps between neighbours (with a "24 px" guide), the pull is gentler and less jumpy, and holding Alt while dragging places a frame freely.
 - Alliance / Horde crest on player targets and focus, plus an optional race name (/sao faction, /sao race) - no more trying to heal the wrong faction.
 - Show yourself in the frames: your own frame at the top of the party column (optional) and a switch to leave yourself out of the raid frames (/sao partyself, /sao raidself).
 - Pet frames: small pet bars under party members and pet frames below the raid groups, clickable and Clique-ready (/sao partypets, /sao raidpets).
 - Player cast bar can be SAO, Blizzard's or none, and the target and focus cast bars can be switched off (/sao castbar, /sao targetcast, /sao focuscast).
-- SAO stance bar for forms, stances and stealth, and an SAO totem bar with timers - both movable while unlocked (/sao stance, /sao totems).
-- SAO whisper popup: a message card with the sender and message when someone whispers you; press your reply key to answer (/sao whisper, /sao whispertest).
-- ...and 3 more (full list in the changelog)
+- ...and 5 more (full list in the changelog)
 
 ### New commands
 - `/sao leader`, `/sao faction`, `/sao race`, `/sao partyself`, `/sao raidself`, `/sao partypets`, `/sao raidpets`, `/sao targetcast`, `/sao focuscast`, `/sao stance`, `/sao totems`, `/sao whisper`, `/sao whispertest`
+- `/sao bars` turns the SAO action bars on or off (takes effect after a /reload); `/sao bars fade`, `/sao bars grid`, `/sao bars reset`
 - `/sao castbar` now cycles SAO / Blizzard / none (or `/sao castbar sao|blizzard|none`)
 
 *Full changelog: the Files tab here, or in game via the minimap button > What's new.*
@@ -36,9 +37,10 @@
 - **Rare markers:** rare mobs get silver (rare) or gold (rare elite) diamond tips and a RARE tag, plus an optional SAO "SYSTEM NOTICE" with a chime when one shows up.
 - **Cast bars:** a movable SAO player cast bar in place of Blizzard's, and a seconds-left counter on every cast bar.
 - **Flight timer:** destination, time left and progress while on a flight path. Route times come from InFlight's data, unknown routes are learned on your first flight, the Frequent Flier bonus is included, and it survives a /reload mid-flight.
+- **Action bars (optional):** five SAO-styled bars in place of Blizzard's, with grid, vertical and arc layouts, form / stance / vehicle paging, keybinds, a cyan proc glow, range and mana tints, cooldown numbers and an optional out-of-combat fade. Off by default; stays off alongside Bartender, Dominos or ElvUI bars.
 - **Damage / heal meter** built on the game's own combat meter data, with dropdowns for the view (damage, healing, DPS, deaths...) and the fight (current, overall or a past fight).
 - **Windows:** chat skin, a round social menu (party / friend / guild / raid / whisper), need/greed/pass rolls, loot, trade, vendor and quest windows in a soft steel-gray glass style.
-- **Settings and layout:** `/sao` or the minimap button opens a tabbed settings window (General, Unit Frames, Nameplates, Windows, Extras) with on/off switches and descriptions. `/sao unlock` shows a grid with snapping so every frame can be moved. Right-click the minimap button to lock/unlock.
+- **Settings and layout:** `/sao` or the minimap button opens a tabbed settings window (General, Unit Frames, Nameplates, Windows, Action Bars, Extras) with on/off switches and descriptions. `/sao unlock` shows a grid with snapping so every frame can be moved. Right-click the minimap button to lock/unlock.
 - **What's new:** an in-game changelog from the minimap button > What's new (or `/sao changelog`).
 
 ## Notes

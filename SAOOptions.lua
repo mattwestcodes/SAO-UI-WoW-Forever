@@ -151,6 +151,21 @@ if StaticPopupDialogs then
     }
 end
 
+-- Same for the SAO action bars: /sao bars flips the saved switch, the popup reloads.
+if StaticPopupDialogs then
+    StaticPopupDialogs["SAOFRAMES_OPT_BARS"] = {
+        text = "Turn SAO action bars %s? This reloads your UI.",
+        button1 = YES, button2 = NO,
+        OnAccept = function()
+            local inCombat = InCombatLockdown and InCombatLockdown()
+            local blocked = ns.BarsBlockedBy and ns.BarsBlockedBy()
+            Run("bars") -- prints the reason and changes nothing when blocked or in combat
+            if not inCombat and not blocked then ReloadUI() end
+        end,
+        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+    }
+end
+
 ---------------------------------------------------------------------------
 -- Widgets
 ---------------------------------------------------------------------------
@@ -303,7 +318,8 @@ local function Header(page, text)
 end
 
 -- Toggle row: whole row clickable, SAO pill switch on the right.
--- available (optional): returns false when the feature's module isn't loaded.
+-- available (optional): returns false when the feature's module isn't loaded, or
+-- false plus a short reason that replaces the description while it's unavailable.
 local function Toggle(page, label, desc, getter, onClick, available)
     local h = RowHeight(desc)
     local row = CreateFrame("Button", nil, page.child)
@@ -338,8 +354,11 @@ local function Toggle(page, label, desc, getter, onClick, available)
     local origDesc = desc
 
     row.Refresh = function()
-        local avail = true
-        if available then avail = available() and true or false end
+        local avail, why = true, nil
+        if available then
+            local a, r = available()
+            avail, why = a and true or false, r
+        end
         local on = false
         if avail then
             local ok, v = pcall(getter)
@@ -360,7 +379,7 @@ local function Toggle(page, label, desc, getter, onClick, available)
             state:SetText("OFF"); state:SetTextColor(MUTED, MUTED, MUTED)
         end
         text:SetAlpha(avail and 1 or 0.45)
-        if d then d:SetText(avail and origDesc or "Not loaded - see /sao errors") end
+        if d then d:SetText(avail and origDesc or why or "Not loaded - see /sao errors") end
     end
     row:SetScript("OnEnter", function() hover:Show(); bar:Show() end)
     row:SetScript("OnLeave", function() hover:Hide(); bar:Hide() end)
@@ -370,40 +389,66 @@ local function Toggle(page, label, desc, getter, onClick, available)
 end
 
 -- Stepper row: label on the left, [-] value [+] on the right.
-local function Stepper(page, label, desc, getter, fmt, onStep)
+-- available (optional): like Toggle's; while it returns false the row is dimmed,
+-- the buttons do nothing and the reason (if any) replaces the description.
+local function Stepper(page, label, desc, getter, fmt, onStep, available)
     local h = RowHeight(desc)
     local row = CreateFrame("Frame", nil, page.child)
     row:SetSize(ROW_W, h)
     Place(page, row, h + 2)
     RowRule(row)
-    local plus = NewButton(row, 24, 22, "+", function() onStep(1) end)
+    local step = onStep
+    if available then
+        step = function(dir) if available() then onStep(dir) end end
+    end
+    local plus = NewButton(row, 24, 22, "+", function() step(1) end)
     plus:SetPoint("RIGHT", -8, 0)
     local val = NewText(row, 12, true)
     val:SetJustifyH("CENTER")
     val:SetWidth(54)
     val:SetPoint("RIGHT", plus, "LEFT", -2, 0)
     val:SetTextColor(ACCENT_R, ACCENT_G, ACCENT_B)
-    local minus = NewButton(row, 24, 22, "-", function() onStep(-1) end)
+    local minus = NewButton(row, 24, 22, "-", function() step(-1) end)
     minus:SetPoint("RIGHT", val, "LEFT", -2, 0)
-    RowLabels(row, label, desc, 126)
+    local text, d = RowLabels(row, label, desc, 126)
     row.Refresh = function()
         local ok, v = pcall(getter)
         val:SetText(ok and type(v) == "number" and fmt:format(v) or "-")
+        if available then
+            local a, why = available()
+            text:SetAlpha(a and 1 or 0.45); val:SetAlpha(a and 1 or 0.45)
+            plus:SetAlpha(a and 1 or 0.45); minus:SetAlpha(a and 1 or 0.45)
+            if d then d:SetText(a and desc or why or desc) end
+        end
     end
     row.Refresh()
     return Register(row)
 end
 
 -- Row with a label (+ description) and a value button on the right.
-local function ChoiceRow(page, label, desc, w, textFn, onClick)
+-- available (optional): as for Stepper.
+local function ChoiceRow(page, label, desc, w, textFn, onClick, available)
     local h = RowHeight(desc)
     local row = CreateFrame("Frame", nil, page.child)
     row:SetSize(ROW_W, h)
     Place(page, row, h + 2)
     RowRule(row)
-    local b = NewButton(row, w, 22, textFn, onClick)
+    local click = onClick
+    if available then
+        click = function() if available() then onClick() end end
+    end
+    local b = NewButton(row, w, 22, textFn, click)
     b:SetPoint("RIGHT", -8, 0)
-    RowLabels(row, label, desc, w + 20)
+    local text, d = RowLabels(row, label, desc, w + 20)
+    if available then
+        row.Refresh = function()
+            local a, why = available()
+            text:SetAlpha(a and 1 or 0.45); b:SetAlpha(a and 1 or 0.45)
+            if d then d:SetText(a and desc or why or desc) end
+        end
+        row.Refresh()
+        Register(row)
+    end
     return row
 end
 
@@ -448,7 +493,18 @@ local function BuildGeneral(p)
     Toggle(p, "Snap frames to the grid", "Dropped frames line up with the nearest grid line",
         Saved("snap"), Cmd("snap"))
     Stepper(p, "Grid spacing", "Distance between grid lines", SavedNum("gridSize"), "%d",
-        StepCmd("gridSize", 8, 8, 128, "%d", "gridsize"))
+        function(dir)
+            local db = DB()
+            if not db or type(db.gridSize) ~= "number" then return end
+            local steps, cur = ns.GRID_STEPS or { 4, 8, 12, 16, 24, 32, 48, 64, 96, 128 }, db.gridSize
+            local pick = cur
+            if dir > 0 then
+                for i = 1, #steps do if steps[i] > cur then pick = steps[i]; break end end
+            else
+                for i = #steps, 1, -1 do if steps[i] < cur then pick = steps[i]; break end end
+            end
+            if pick ~= cur then Run(("gridsize %d"):format(pick)) end
+        end)
     Stepper(p, "Frame size", "Scale of the player, target, focus and party frames",
         SavedNum("scale"), "%.2f", StepCmd("scale", 0.05, 0.5, 2, "%.2f", "scale"))
     Stepper(p, "Raid frame size", "Scale of the raid frames", SavedNum("raidScale"), "%.2f",
@@ -657,11 +713,142 @@ local function BuildExtras(p)
     })
 end
 
+-- Action Bars tab. Settings go through ns.BarsSet / ns.BarsGet (SAOBars.lua);
+-- global keys use barIndex nil, cue switches use dotted keys ("cues.proc").
+local BAR_DEFAULTS = { enabled = true, buttons = 12, layout = "grid", spacing = 6, size = 40,
+    scale = 1, arcRadius = 150, arcSpan = 140 }
+local BAR_COLS = { 12, 12, 1, 3, 12 }
+local BARS_GLOBAL_DEFAULTS = { fadeOOC = false, fadeAlpha = 0.25, showGrid = false,
+    ["cues.proc"] = true, ["cues.range"] = true, ["cues.mana"] = true, ["cues.cdText"] = true }
+
+local function BarDefault(b, key)
+    if not b then return BARS_GLOBAL_DEFAULTS[key] end
+    if key == "cols" then return BAR_COLS[b] end
+    if b == 5 and key == "buttons" then return 7 end
+    if b == 5 and key == "layout" then return "arc" end
+    return BAR_DEFAULTS[key]
+end
+
+local function BarGet(b, key)
+    local v
+    if ns.BarsGet then
+        local ok, r = pcall(ns.BarsGet, b, key)
+        if ok then v = r end
+    end
+    if v == nil then v = BarDefault(b, key) end
+    return v
+end
+
+local function BarSet(b, key, value)
+    if not ns.BarsSet then return end
+    local ok, err = pcall(ns.BarsSet, b, key, value)
+    if not ok and ns.LogError then pcall(ns.LogError, "bars options: " .. tostring(err)) end
+    if not b and ns.BarsApplyCues then pcall(ns.BarsApplyCues) end
+    if ns.OptionsRefresh then ns.OptionsRefresh() end
+end
+
+-- Everything but the main switch: usable only while the bars are on.
+local function BarsAvailable()
+    if not ns.BarsSet then return false, "Not loaded - see /sao errors" end
+    local blocker = ns.BarsBlockedBy and ns.BarsBlockedBy()
+    if blocker then return false, "Off while " .. tostring(blocker) .. " is loaded" end
+    if not (ns.BarsIsEnabled and ns.BarsIsEnabled()) then return false, "Turn on SAO action bars first" end
+    return true
+end
+
+local function BarsToggleRow(p, label, desc, b, key)
+    Toggle(p, label, desc, function() return BarGet(b, key) == true end,
+        function() if BarsAvailable() then BarSet(b, key, not (BarGet(b, key) == true)) end end,
+        BarsAvailable)
+end
+
+local function BarStepper(p, label, desc, b, key, step, lo, hi, fmt, available)
+    Stepper(p, label, desc, function() return BarGet(b, key) end, fmt, function(dir)
+        local cur = BarGet(b, key)
+        if type(cur) ~= "number" then return end
+        local v = Clamp(cur + dir * step, lo, hi)
+        v = math.floor(v * 100 + 0.5) / 100 -- no 0.9500000001 from float steps
+        BarSet(b, key, v)
+    end, available or BarsAvailable)
+end
+
+local function BuildActionBars(p)
+    Header(p, "SAO action bars")
+    Toggle(p, "Use SAO action bars", "Replaces Blizzard's bars. Reloads the UI",
+        function()
+            local db = DB()
+            return db and type(db.saoBars) == "table" and db.saoBars.enabled == true
+        end,
+        function()
+            local blocked = ns.BarsBlockedBy and ns.BarsBlockedBy()
+            if blocked or not ns.BarsToggle or not (StaticPopupDialogs and StaticPopupDialogs["SAOFRAMES_OPT_BARS"]) then
+                Run("bars") -- prints why nothing changes
+                return
+            end
+            local db = DB()
+            local on = db and type(db.saoBars) == "table" and db.saoBars.enabled == true
+            StaticPopup_Show("SAOFRAMES_OPT_BARS", on and "off" or "on")
+        end,
+        function()
+            if not ns.BarsToggle then return false end
+            local blocker = ns.BarsBlockedBy and ns.BarsBlockedBy()
+            if blocker then return false, "Off while " .. tostring(blocker) .. " is loaded" end
+            return true
+        end)
+
+    Header(p, "Behaviour")
+    BarsToggleRow(p, "Fade bars 2-5 out of combat", "They come back on mouseover or in combat", nil, "fadeOOC")
+    BarsToggleRow(p, "Always show empty slots", "Empty buttons also show while unlocked or dragging a spell", nil, "showGrid")
+    BarsToggleRow(p, "Cyan proc glow", "Outline and glow when a spell lights up", nil, "cues.proc")
+    BarsToggleRow(p, "Red tint when out of range", "The icon turns red while the target is too far", nil, "cues.range")
+    BarsToggleRow(p, "Blue tint when short on mana", "The icon turns blue when you can't afford it", nil, "cues.mana")
+    BarsToggleRow(p, "Cooldown numbers", "Seconds left over the icon while it cools down", nil, "cues.cdText")
+
+    local names = { "Bar 1 (main)", "Bar 2", "Bar 3", "Bar 4", "Bar 5 (arc)" }
+    for b = 1, 5 do
+        local isArc = function() return BarGet(b, "layout") == "arc" end
+        Header(p, names[b])
+        if b > 1 then
+            BarsToggleRow(p, "Show bar " .. b, "Off: the bar and its buttons are hidden", b, "enabled")
+        end
+        BarStepper(p, "Buttons", nil, b, "buttons", 1, 1, 12, "%d")
+        BarStepper(p, "Columns", "Buttons per row in the grid layout (1 = vertical)", b, "cols", 1, 1, 12, "%d",
+            function()
+                local a, why = BarsAvailable()
+                if not a then return false, why end
+                if isArc() then return false, "Only used by the grid layout" end
+                return true
+            end)
+        BarStepper(p, "Button size", nil, b, "size", 2, 28, 56, "%d")
+        BarStepper(p, "Spacing", nil, b, "spacing", 1, 0, 16, "%d")
+        BarStepper(p, "Scale", nil, b, "scale", 0.05, 0.6, 1.6, "%.2f")
+        if b == 5 then
+            ChoiceRow(p, "Layout", "Grid rows or an arc above your main bar", 150,
+                function() return isArc() and "Arc" or "Grid" end,
+                function() BarSet(b, "layout", isArc() and "grid" or "arc") end, BarsAvailable)
+            BarStepper(p, "Arc radius", "How far the arc curves out from its center", b, "arcRadius", 10, 80, 260, "%d",
+                function()
+                    local a, why = BarsAvailable()
+                    if not a then return false, why end
+                    if not isArc() then return false, "Only used by the arc layout" end
+                    return true
+                end)
+        end
+    end
+
+    Header(p, "Positions")
+    ButtonRow(p, {
+        { "Reset bar positions", 170,
+          function() Confirm("Reset the SAO action bars' positions and layouts?", "bars reset") end },
+    })
+end
+
 local TAB_DEFS = {
     { key = "general",    label = "General",     build = BuildGeneral },
     { key = "unitframes", label = "Unit Frames", build = BuildUnitFrames },
     { key = "nameplates", label = "Nameplates",  build = BuildNameplates },
     { key = "windows",    label = "Windows",     build = BuildWindows },
+    { key = "actionbars", label = "Action Bars", build = BuildActionBars },
     { key = "extras",     label = "Extras",      build = BuildExtras, news = true },
 }
 

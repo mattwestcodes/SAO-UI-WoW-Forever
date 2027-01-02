@@ -3932,7 +3932,7 @@ local function BuildGrid()
         local t = grid.lines[n] or grid:CreateTexture(nil, "BACKGROUND")
         grid.lines[n] = t
         t:ClearAllPoints()
-        if isCenter then t:SetColorTexture(1, 0.35, 0.35, 0.55) else t:SetColorTexture(1, 1, 1, 0.1) end
+        if isCenter then t:SetColorTexture(1, 0.35, 0.35, 0.55) else t:SetColorTexture(1, 1, 1, size < 8 and 0.06 or 0.1) end
         if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false); t:SetTexelSnappingBias(0) end
         t:Show()
         return t
@@ -3956,6 +3956,10 @@ end
 
 UpdateGrid = function()
     if ns.UpdateSnapButton then pcall(ns.UpdateSnapButton) end
+    if db.locked then -- nothing of the placement helpers stays up (or takes keys) once locked
+        if ns.SelectFrame then pcall(ns.SelectFrame, nil) end
+        if _G.SAOFrames_SnapGhost then _G.SAOFrames_SnapGhost:Hide() end
+    end
     if not db.locked and db.grid then
         BuildGrid()
         grid:Show()
@@ -3996,9 +4000,12 @@ local function TiedTo(c, mover)
     return false
 end
 
--- Edges and centers of the other visible SAO frames, as lines to line up with.
+-- Edges and centers of the other visible SAO frames, as lines to line up with, plus what
+-- equal-spacing snaps need: sp = { rects = { {l, r, b, t}, ... }, [1] = gaps side by side,
+-- [3] = gaps one above the other }. A gap is { a, b, size }: a comes before b on that axis
+-- (left of / below it), the two overlap on the other axis, and no third frame sits between.
 local function AlignLines(mover)
-    local xs, ys, seen = {}, {}, {}
+    local xs, ys, seen, rects = {}, {}, {}, {}
     local W, H = UIParent:GetWidth(), UIParent:GetHeight()
     xs[1], ys[1] = W / 2, H / 2 -- screen center
     local function add(fr)
@@ -4010,54 +4017,159 @@ local function AlignLines(mover)
         if not l then return end
         xs[#xs + 1], xs[#xs + 2], xs[#xs + 3] = l, (l + r) / 2, r
         ys[#ys + 1], ys[#ys + 2], ys[#ys + 3] = b, (b + t) / 2, t
+        for _, q in ipairs(rects) do -- the same box twice (a container and its only child)
+            if math.abs(q[1] - l) < 0.5 and math.abs(q[2] - r) < 0.5 and math.abs(q[3] - b) < 0.5
+                and math.abs(q[4] - t) < 0.5 then return end
+        end
+        rects[#rects + 1] = { l, r, b, t }
     end
     for _, fr in pairs(frames) do add(fr) end
     add(partyContainer); add(raidAnchor)
     for _, name in ipairs({ "SAOFramesMeter", "SAOFrames_SocialButton", "SAOFrames_LootAnchor", "SAOFrames_PlayerCast", "SAOFrames_FlightTimer" }) do add(_G[name]) end
     for _, name in ipairs(ns.STANCE_FRAMES or {}) do add(_G[name]) end
-    return xs, ys
+    for _, name in ipairs(ns.BARS_FRAMES or {}) do add(_G[name]) end
+    local sp = { rects = rects }
+    for lo = 1, 3, 2 do -- 1: left/right (x), 3: bottom/top (y)
+        local hi, clo, chi = lo + 1, 4 - lo, 5 - lo
+        local gaps = {}
+        for _, a in ipairs(rects) do
+            for _, b in ipairs(rects) do
+                local size = b[lo] - a[hi]
+                local cl, ch = math.max(a[clo], b[clo]), math.min(a[chi], b[chi])
+                if size >= 1 and cl < ch then
+                    local clear = true
+                    for _, c in ipairs(rects) do
+                        if c ~= a and c ~= b and c[lo] < b[lo] and c[hi] > a[hi] and c[clo] < ch and c[chi] > cl then
+                            clear = false
+                            break
+                        end
+                    end
+                    if clear then gaps[#gaps + 1] = { a, b, size } end
+                end
+            end
+        end
+        sp[lo] = gaps
+    end
+    return xs, ys, sp
 end
 
 -- Where a frame lands. Per axis, first: one of its edges or its center lining up with
--- another frame's edge/center or the screen center (shown as a red guide; with snapping
--- on it pulls in from up to 10 px away). Otherwise, with snapping on: the nearest grid
--- line (edges or center) or screen edge. Returns left, top, width, height (UIParent units),
--- ratio, and the guide lines (x, y) or nil.
-local function SnapTarget(frame, xs, ys)
+-- another frame's edge/center or the screen center (red guide), or its gap to the next
+-- frame in its row/column matching another gap there (cyan "24 px" markers). With snapping
+-- on these pull in from 6 px away at UI scale 1 (the same on-screen distance at any scale)
+-- and, once caught, hold until the frame is 8 px past them (no flicker between two lines);
+-- with it off they only show when already lined up. Otherwise, with snapping on: whichever
+-- of the frame's edges or center is nearest a grid line, or a screen edge. Hold Alt to
+-- place freely. `st` (the guide) remembers the current snap per axis.
+-- Returns left, top, width, height (UIParent units), ratio, the guide lines (x, y) or nil,
+-- the spacing markers (x, y) or nil, and true when placing freely (Alt).
+local function SnapTarget(frame, xs, ys, sp, st)
     local l, r, b, t, ratio = Rect(frame)
     if not l then return end
+    if IsAltKeyDown() then
+        if st then st.kx, st.ky = nil, nil end
+        return l, t, r - l, t - b, ratio, nil, nil, nil, nil, true
+    end
     local snapOn = db.snap
-    local reach = snapOn and 10 or 1.5
+    local eff = UIParent:GetEffectiveScale()
+    if IsSecret(eff) or not eff or eff <= 0 then eff = 1 end
+    local capture = snapOn and 6 / eff or 1.5
+    local release = snapOn and 8 / eff or 1.5
     local size = db.gridSize
     local W, H = UIParent:GetWidth(), UIParent:GetHeight()
-    local function Axis(lo, hi, lines, c, edgeHi)
-        local offs = { 0, (hi - lo) / 2, hi - lo }
-        local best, bestD, guide
+    local box = { l, r, b, t }
+    local function Axis(lo, lines, c, edgeHi, skey)
+        local hi, clo, chi = lo + 1, 4 - lo, 5 - lo
+        local a0, a1 = box[lo], box[hi]
+        local len = a1 - a0
+        local prev = st and st[skey]
+        local best, bestD, keep
+        local function Near(pos) return math.abs(a0 - pos) <= release end
+        local function Try(pos, key, line, marks)
+            local d = math.abs(a0 - pos)
+            if key == prev then keep = { pos, key, line, marks } end
+            if d <= capture and (not bestD or d < bestD) then best, bestD = { pos, key, line, marks }, d end
+        end
         for _, line in ipairs(lines) do
-            for _, off in ipairs(offs) do
-                local d = math.abs(lo + off - line)
-                if d <= reach and (not bestD or d < bestD) then best, bestD, guide = line - off, d, line end
+            if Near(line) then Try(line, "e" .. line, line) end
+            if Near(line - len / 2) then Try(line - len / 2, "c" .. line, line) end
+            if Near(line - len) then Try(line - len, "f" .. line, line) end
+        end
+        -- equal spacing: the nearest frames before / after this one in its row (column)
+        local gaps = sp and sp[lo]
+        if gaps and gaps[1] then
+            local mid = (a0 + a1) / 2
+            local function Row(q) return q[clo] < box[chi] and q[chi] > box[clo] end
+            local before, after
+            for _, q in ipairs(sp.rects) do
+                if Row(q) then
+                    if q[hi] <= mid and (not before or q[hi] > before[hi]) then before = q end
+                    if q[lo] >= mid and (not after or q[lo] < after[lo]) then after = q end
+                end
+            end
+            for _, g in ipairs(gaps) do
+                if (Row(g[1]) or Row(g[2])) and not (g[1] == before and g[2] == after) then
+                    local ref = g -- the gap being matched, as a marker
+                    if before and Near(before[hi] + g[3]) then
+                        local pos = before[hi] + g[3]
+                        Try(pos, "s" .. pos, nil, { { before[hi], pos, before, false }, { ref[1][hi], ref[2][lo], ref[1], ref[2] } })
+                    end
+                    if after and Near(after[lo] - g[3] - len) then
+                        local pos = after[lo] - g[3] - len
+                        Try(pos, "s" .. pos, nil, { { pos + len, after[lo], false, after }, { ref[1][hi], ref[2][lo], ref[1], ref[2] } })
+                    end
+                end
+            end
+            if before and after then -- centred between its two neighbours
+                local gap = (after[lo] - before[hi] - len) / 2
+                local pos = before[hi] + gap
+                if gap >= 1 and Near(pos) then
+                    Try(pos, "m" .. pos, nil, { { before[hi], pos, before, false }, { pos + len, after[lo], false, after } })
+                end
             end
         end
-        if best then return best, guide end
-        if not snapOn then return lo end
-        for _, off in ipairs(offs) do
-            local v = lo + off
+        local pick = keep or best
+        if st then st[skey] = pick and pick[2] or nil end
+        if pick then return pick[1], pick[3], pick[4] end
+        if not snapOn then return a0 end
+        local gbest, gd
+        for k = 0, 2 do
+            local off = k * len / 2
+            local v = a0 + off
             local g = c + math.floor((v - c) / size + 0.5) * size
             local d = math.abs(g - v)
-            if not bestD or d < bestD then best, bestD = g - off, d end
+            if not gd or d < gd then gbest, gd = g - off, d end
         end
-        if math.abs(lo) < bestD then best, bestD = 0, math.abs(lo) end
-        if math.abs(hi - edgeHi) < bestD then best = edgeHi - (hi - lo) end
-        return best
+        if math.abs(a0) < gd then gbest, gd = 0, math.abs(a0) end
+        if math.abs(a1 - edgeHi) < gd then gbest = edgeHi - len end
+        return gbest
     end
-    local x, gx = Axis(l, r, xs, W / 2, W)
-    local yb, gy = Axis(b, t, ys, H / 2, H)
-    return x, yb + (t - b), r - l, t - b, ratio, gx, gy
+    local x, gx, mx = Axis(1, xs, W / 2, W, "kx")
+    box[1], box[2] = x, x + (r - l) -- the vertical pass sees the frame in its landing column
+    local yb, gy, my = Axis(3, ys, H / 2, H, "ky")
+    return x, yb + (t - b), r - l, t - b, ratio, gx, gy, mx, my
 end
 
--- While dragging: red guides when lined up (like Blizzard's Edit Mode) and, with snapping
--- on, an outline of where the frame will land.
+-- Small "x 412  y -230 from center" label under a frame: the frame's center, measured
+-- from the screen center in UIParent units (what the grid and the arrow keys use).
+local function PlaceReadout(fs, l, t, w, h, free)
+    local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+    local cx, cy = l + w / 2 - W / 2, t - h / 2 - H / 2
+    fs:SetText(("x %d   y %d  from center%s"):format(math.floor(cx + 0.5), math.floor(cy + 0.5),
+        free and "   [free]" or ""))
+    fs:ClearAllPoints()
+    if t - h - 18 < 0 then
+        fs:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", l + w / 2, t + 3)
+    else
+        fs:SetPoint("TOP", UIParent, "BOTTOMLEFT", l + w / 2, t - h - 3)
+    end
+    if free then fs:SetTextColor(1, 0.85, 0.4) else fs:SetTextColor(0.55, 0.9, 1) end
+    fs:Show()
+end
+
+-- While dragging: red guides when lined up (like Blizzard's Edit Mode), cyan gap markers
+-- for equal spacing, the X/Y readout and, with snapping on, an outline of where the frame
+-- will land. Mouse-disabled; hides itself on mouse release.
 local guide
 local function Guide()
     if guide then return guide end
@@ -4084,31 +4196,90 @@ local function Guide()
     guide.hy = guide:CreateTexture(nil, "OVERLAY")
     guide.hy:SetColorTexture(1, 0.2, 0.2, 0.9)
     guide.hy:SetHeight(1)
+    guide.readout = guide:CreateFontString(nil, "OVERLAY")
+    SetFont(guide.readout, 10)
+    guide.marks = {}
+    -- one gap marker: a cyan line with end ticks and a "24 px" label
+    local function Mark(i)
+        local mk = guide.marks[i]
+        if mk then return mk end
+        mk = {}
+        for _, k in ipairs({ "line", "cap1", "cap2" }) do
+            mk[k] = guide:CreateTexture(nil, "OVERLAY")
+            mk[k]:SetColorTexture(0.3, 0.9, 1, 0.95)
+        end
+        mk.label = guide:CreateFontString(nil, "OVERLAY")
+        SetFont(mk.label, 10)
+        mk.label:SetTextColor(0.3, 0.9, 1)
+        guide.marks[i] = mk
+        return mk
+    end
+    local function Seg(tx, x1, y1, x2, y2)
+        tx:ClearAllPoints()
+        tx:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", math.min(x1, x2), math.min(y1, y2))
+        tx:SetSize(math.max(1, math.abs(x2 - x1)), math.max(1, math.abs(y2 - y1)))
+        tx:Show()
+    end
+    local function DrawMarks(n, list, lo, final)
+        for _, m in ipairs(list or {}) do
+            local ra, rb = m[3] or final, m[4] or final
+            local clo = 4 - lo
+            local cm = (math.max(ra[clo], rb[clo]) + math.min(ra[clo + 1], rb[clo + 1])) / 2
+            n = n + 1
+            local mk = Mark(n)
+            mk.label:SetText(("%d px"):format(math.floor(m[2] - m[1] + 0.5)))
+            mk.label:ClearAllPoints()
+            if lo == 1 then -- side by side: a horizontal marker across the gap
+                Seg(mk.line, m[1], cm, m[2], cm)
+                Seg(mk.cap1, m[1], cm - 3, m[1], cm + 4)
+                Seg(mk.cap2, m[2] - 1, cm - 3, m[2] - 1, cm + 4)
+                mk.label:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", (m[1] + m[2]) / 2, cm + 3)
+            else -- one above the other: a vertical marker
+                Seg(mk.line, cm, m[1], cm, m[2])
+                Seg(mk.cap1, cm - 3, m[1], cm + 4, m[1])
+                Seg(mk.cap2, cm - 3, m[2] - 1, cm + 4, m[2] - 1)
+                mk.label:SetPoint("LEFT", UIParent, "BOTTOMLEFT", cm + 5, (m[1] + m[2]) / 2)
+            end
+            mk.label:Show()
+        end
+        return n
+    end
+    function guide.HideAll(self)
+        self.box:Hide(); self.vx:Hide(); self.hy:Hide(); self.readout:Hide()
+        for _, mk in ipairs(self.marks) do mk.line:Hide(); mk.cap1:Hide(); mk.cap2:Hide(); mk.label:Hide() end
+    end
     guide:SetScript("OnUpdate", function(self)
         local fr = self.target
-        if not fr or not fr:IsVisible() or not IsMouseButtonDown() then self:Hide() return end
-        local x, y, w, h, _, gx, gy = SnapTarget(fr, self.xs, self.ys)
-        if not x then self.box:Hide(); self.vx:Hide(); self.hy:Hide() return end
-        if db.snap then
+        if db.locked or not fr or not fr:IsVisible() or not IsMouseButtonDown() then self:Hide() return end
+        local x, y, w, h, _, gx, gy, mx, my, free = SnapTarget(fr, self.xs, self.ys, self.sp, self)
+        self:HideAll()
+        if not x then return end
+        if db.snap and not free then
             self.box:ClearAllPoints()
             self.box:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
             self.box:SetSize(w, h)
             self.box:Show()
+            PlaceReadout(self.readout, x, y, w, h)
         else
-            self.box:Hide()
+            local l, _, _, t = Rect(fr)
+            PlaceReadout(self.readout, l or x, t or y, w, h, free)
         end
         if gx then
             self.vx:ClearAllPoints()
             self.vx:SetPoint("TOP", UIParent, "BOTTOMLEFT", gx, UIParent:GetHeight())
             self.vx:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", gx, 0)
             self.vx:Show()
-        else self.vx:Hide() end
+        end
         if gy then
             self.hy:ClearAllPoints()
             self.hy:SetPoint("LEFT", UIParent, "BOTTOMLEFT", 0, gy)
             self.hy:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", UIParent:GetWidth(), gy)
             self.hy:Show()
-        else self.hy:Hide() end
+        end
+        if mx or my then
+            local final = { x, x + w, y - h, y }
+            DrawMarks(DrawMarks(0, mx, 1, final), my, 3, final)
+        end
     end)
     return guide
 end
@@ -4116,57 +4287,219 @@ end
 function ns.SnapPreview(frame)
     local g = Guide()
     g.target = frame
-    g.xs, g.ys = AlignLines(frame)
-    g.box:Hide(); g.vx:Hide(); g.hy:Hide()
+    g.xs, g.ys, g.sp = AlignLines(frame)
+    g.kx, g.ky = nil, nil
+    g:HideAll()
     g:Show()
+    if ns.SelectFrame then ns.SelectFrame(frame) end -- (other modules' frames: clears it)
 end
 
 -- Move a dropped frame to where the preview showed (callers only call this with snap on).
 SnapToGrid = function(frame)
-    local xs, ys
+    local xs, ys, sp, st
     if guide then
-        xs, ys = guide.xs, guide.ys
+        if guide.target == frame then xs, ys, sp, st = guide.xs, guide.ys, guide.sp, guide end
         guide:Hide(); guide.target = nil
     end
-    if not db.snap then return end
-    if not xs then xs, ys = AlignLines(frame) end
-    local x, y, _, _, ratio = SnapTarget(frame, xs, ys)
+    if not db.snap or IsAltKeyDown() then return end -- Alt: dropped where it is
+    if not xs then xs, ys, sp = AlignLines(frame) end
+    local x, y, _, _, ratio = SnapTarget(frame, xs, ys, sp, st)
     if not x then return end
     frame:ClearAllPoints()
     frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / ratio, y / ratio)
 end
 
--- On-screen "SNAP: ON / OFF" button while frames are unlocked.
+-- Arrow-key nudging while unlocked: the last SAO frame clicked or dragged (unit frames,
+-- party column, raid block, player cast bar) gets a thin cyan outline and the X/Y readout;
+-- arrows move it 1 (Shift: 10) UIParent units through the same save path as a drag. The key
+-- frame is never mouse-enabled, takes the keyboard only while something is selected, and
+-- passes every other key on (SetPropagateKeyboardInput) so normal keybinds keep working.
+-- Cleared on lock (so before combat: the auto-lock runs on PLAYER_REGEN_DISABLED).
+local sel
+ns.GRID_STEPS = { 4, 8, 12, 16, 24, 32, 48, 64, 96, 128 }
+function ns.NudgeFrame(fr, dx, dy)
+    if db.locked or InCombatLockdown() or not fr then return end
+    if guide and guide:IsShown() then return end -- mid-drag: the drop saves the spot
+    local key = fr == partyContainer and "party" or fr == raidAnchor and "raid" or fr.cfg and fr.cfg.key
+    local save = type(fr.saoNudgeSave) == "function" and fr.saoNudgeSave -- other modules opt in (e.g. action bars)
+    local ok, point, rel, relPoint, x, y = pcall(fr.GetPoint, fr, 1)
+    if not (ok and (key or save) and point and x and y) or (rel and rel ~= UIParent) or IsSecret(x) or IsSecret(y) then return end
+    local ratio = fr:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    fr:ClearAllPoints()
+    fr:SetPoint(point, UIParent, relPoint, x + dx / ratio, y + dy / ratio)
+    if save then pcall(save, fr) else SavePoint(fr, key) end
+    return true
+end
+
+function ns.SelectFrame(fr, keepBlock)
+    if fr then
+        fr = fr.cfg and (fr.cfg.party and partyContainer or fr.cfg.tot and frames.target) or fr
+        local key = fr == partyContainer and "party" or fr == raidAnchor and "raid" or fr.cfg and fr.cfg.key
+        local ours = fr == partyContainer or fr == raidAnchor or (fr == ns.playerCastFrame and key) or (key and frames[key] == fr)
+            or type(fr.saoNudgeSave) == "function"
+        if db.locked or InCombatLockdown() or not ours then fr = nil end
+    end
+    if not sel then
+        if not fr then return end
+        sel = CreateFrame("Frame", "SAOFrames_SnapSelect", UIParent)
+        sel:SetAllPoints(UIParent)
+        sel:SetFrameStrata("TOOLTIP")
+        sel:EnableMouse(false)
+        sel:EnableKeyboard(false)
+        local box = CreateFrame("Frame", nil, sel)
+        box:EnableMouse(false)
+        for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
+                                { "TOPLEFT", "BOTTOMLEFT", true }, { "TOPRIGHT", "BOTTOMRIGHT", true } }) do
+            local tx = box:CreateTexture(nil, "OVERLAY")
+            tx:SetColorTexture(0.45, 0.9, 1, 0.6)
+            tx:SetPoint(side[1]); tx:SetPoint(side[2])
+            if side[3] then tx:SetWidth(1) else tx:SetHeight(1) end
+        end
+        sel.box = box
+        sel.readout = sel:CreateFontString(nil, "OVERLAY")
+        SetFont(sel.readout, 10)
+        sel:SetScript("OnUpdate", function(self)
+            local tf = self.target
+            if db.locked or InCombatLockdown() or not tf then ns.SelectFrame(nil) return end
+            local okV, vis = pcall(tf.IsVisible, tf)
+            local l, r, b, t = Rect(tf)
+            if not (okV and vis) then ns.SelectFrame(nil) return end -- hidden: stop taking the arrows
+            if not l or (guide and guide:IsShown()) then -- dragging: the guide shows it
+                self.box:Hide(); self.readout:Hide()
+                return
+            end
+            self.box:ClearAllPoints()
+            self.box:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l - 1, t + 1)
+            self.box:SetSize(r - l + 2, t - b + 2)
+            self.box:Show()
+            PlaceReadout(self.readout, l, t, r - l, t - b)
+        end)
+        sel:SetScript("OnKeyDown", function(self, key)
+            if InCombatLockdown() then pcall(self.EnableKeyboard, self, false) return end
+            local dx = key == "LEFT" and -1 or key == "RIGHT" and 1 or 0
+            local dy = key == "DOWN" and -1 or key == "UP" and 1 or 0
+            local mine = (dx ~= 0 or dy ~= 0) and self.target ~= nil and not IsControlKeyDown() and not IsAltKeyDown()
+            local esc = key == "ESCAPE"
+            local used = esc
+            if mine then
+                local step = IsShiftKeyDown() and 10 or 1
+                local ok, moved = pcall(ns.NudgeFrame, self.target, dx * step, dy * step)
+                if not ok then LogError("nudge: " .. tostring(moved)) end
+                used = ok and moved == true
+            end
+            self:SetPropagateKeyboardInput(not used) -- everything else reaches the keybinds
+            if esc then
+                ns.SelectFrame(nil, true) -- Esc: deselect only (the next Esc opens the game menu as usual)
+            end
+        end)
+        sel:SetScript("OnKeyUp", function(self)
+            if not InCombatLockdown() then self:SetPropagateKeyboardInput(true) end
+        end)
+        sel:EnableMouse(false) -- (never mouse-enabled: it covers the whole screen)
+        -- a click anywhere else ends the selection, so the arrows go back to the game
+        sel:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        sel:SetScript("OnEvent", function(self)
+            local tf = self.target
+            if not tf then return end
+            local ok, over = pcall(MouseIsOver, tf)
+            if not ok or over ~= true then ns.SelectFrame(nil) end
+        end)
+    end
+    sel.target = fr
+    local on = fr ~= nil and sel.SetPropagateKeyboardInput ~= nil
+    -- keepBlock: Esc's own handler is deselecting; leave propagation off for that key press
+    if not keepBlock and not InCombatLockdown() and sel.SetPropagateKeyboardInput then pcall(sel.SetPropagateKeyboardInput, sel, true) end
+    pcall(sel.EnableKeyboard, sel, on)
+    sel:SetShown(on)
+end
+
+-- On-screen "SNAP ON · 16" toggle while frames are unlocked, with - / + for the grid size.
 local snapBtn
 function ns.UpdateSnapButton()
     if not snapBtn then
         if db.locked then return end
+        local function Skin(b, w)
+            b:SetSize(w, 26)
+            local bg = b:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints()
+            bg:SetColorTexture(0.06, 0.07, 0.09, 0.85)
+            b.edge = b:CreateTexture(nil, "BORDER")
+            b.edge:SetPoint("TOPLEFT", -1, 1); b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
+            b.edge:SetColorTexture(0.85, 0.9, 1, 0.6)
+            bg:SetDrawLayer("BACKGROUND", 1)
+            b.edge:SetDrawLayer("BACKGROUND", 0)
+            b:RegisterForClicks("LeftButtonUp")
+            b:SetScript("OnLeave", function(self)
+                self.edge:SetColorTexture(0.85, 0.9, 1, 0.6)
+                if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            end)
+        end
         snapBtn = CreateFrame("Button", "SAOFrames_SnapToggle", UIParent)
-        snapBtn:SetSize(128, 26)
+        Skin(snapBtn, 150)
         snapBtn:SetPoint("TOP", UIParent, "TOP", 0, -64)
         snapBtn:SetFrameStrata("DIALOG")
-        local bg = snapBtn:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(0.06, 0.07, 0.09, 0.85)
-        snapBtn.edge = snapBtn:CreateTexture(nil, "BORDER")
-        snapBtn.edge:SetPoint("TOPLEFT", -1, 1); snapBtn.edge:SetPoint("BOTTOMRIGHT", 1, -1)
-        snapBtn.edge:SetColorTexture(0.85, 0.9, 1, 0.6)
-        bg:SetDrawLayer("BACKGROUND", 1)
-        snapBtn.edge:SetDrawLayer("BACKGROUND", 0)
+        -- "SNAP ON", a dot, then the grid size (the dot is a texture: fonts may lack a glyph)
+        snapBtn.dot = snapBtn:CreateTexture(nil, "OVERLAY")
+        snapBtn.dot:SetSize(3, 3)
+        snapBtn.dot:SetPoint("CENTER", snapBtn, "CENTER", 22, 0)
         snapBtn.text = snapBtn:CreateFontString(nil, "OVERLAY")
         SetFont(snapBtn.text, 12, true)
-        snapBtn.text:SetPoint("CENTER")
-        snapBtn:RegisterForClicks("LeftButtonUp")
+        snapBtn.text:SetPoint("RIGHT", snapBtn.dot, "LEFT", -6, 0)
+        snapBtn.size = snapBtn:CreateFontString(nil, "OVERLAY")
+        SetFont(snapBtn.size, 12, true)
+        snapBtn.size:SetPoint("LEFT", snapBtn.dot, "RIGHT", 6, 0)
         snapBtn:SetScript("OnClick", function()
             db.snap = not db.snap
             ns.UpdateSnapButton()
             if ns.OptionsRefresh then pcall(ns.OptionsRefresh) end -- settings' Snap switch
         end)
-        snapBtn:SetScript("OnEnter", function(self) self.edge:SetColorTexture(1, 1, 1, 0.95) end)
-        snapBtn:SetScript("OnLeave", function(self) self.edge:SetColorTexture(0.85, 0.9, 1, 0.6) end)
+        snapBtn:SetScript("OnEnter", function(self)
+            self.edge:SetColorTexture(1, 1, 1, 0.95)
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:AddLine("Snap to grid / other frames")
+            GameTooltip:AddLine("- / +: grid size. Hold Alt while dragging to place freely.", 1, 1, 1, true)
+            GameTooltip:AddLine("Click or drag a frame, then use the arrow keys to nudge it (Shift: 10, Esc: deselect).", 1, 1, 1, true)
+            GameTooltip:AddLine("x / y: the frame's center, from the screen center.", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        -- grid size steps (shared with the settings stepper)
+        local function Step(dir)
+            local steps, cur, nxt = ns.GRID_STEPS, db.gridSize, nil
+            for i = dir > 0 and 1 or #steps, dir > 0 and #steps or 1, dir do
+                if (dir > 0 and steps[i] > cur) or (dir < 0 and steps[i] < cur) then nxt = steps[i] break end
+            end
+            if not nxt then return end
+            db.gridSize = nxt
+            UpdateGrid() -- redraws the grid and this button
+            if ns.OptionsRefresh then pcall(ns.OptionsRefresh) end
+        end
+        for _, dir in ipairs({ -1, 1 }) do
+            local b = CreateFrame("Button", nil, snapBtn)
+            Skin(b, 26)
+            if dir < 0 then b:SetPoint("RIGHT", snapBtn, "LEFT", -4, 0) else b:SetPoint("LEFT", snapBtn, "RIGHT", 4, 0) end
+            local fs = b:CreateFontString(nil, "OVERLAY")
+            SetFont(fs, 14, true)
+            fs:SetPoint("CENTER")
+            fs:SetText(dir < 0 and "-" or "+")
+            fs:SetTextColor(0.85, 0.9, 1)
+            b:SetScript("OnClick", function() Step(dir) end)
+            b:SetScript("OnEnter", function(self)
+                self.edge:SetColorTexture(1, 1, 1, 0.95)
+                GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+                GameTooltip:AddLine(dir < 0 and "Finer grid" or "Coarser grid")
+                GameTooltip:Show()
+            end)
+        end
     end
-    snapBtn.text:SetText(db.snap and "SNAP:  ON" or "SNAP:  OFF")
-    if db.snap then snapBtn.text:SetTextColor(0.55, 0.9, 1) else snapBtn.text:SetTextColor(0.75, 0.75, 0.78) end
+    snapBtn.text:SetText(db.snap and "SNAP ON" or "SNAP OFF")
+    snapBtn.size:SetText(tostring(db.gridSize))
+    if db.snap then
+        snapBtn.text:SetTextColor(0.55, 0.9, 1); snapBtn.size:SetTextColor(0.55, 0.9, 1)
+        snapBtn.dot:SetColorTexture(0.55, 0.9, 1, 0.9)
+    else
+        snapBtn.text:SetTextColor(0.75, 0.75, 0.78); snapBtn.size:SetTextColor(0.75, 0.75, 0.78)
+        snapBtn.dot:SetColorTexture(0.75, 0.75, 0.78, 0.9)
+    end
     snapBtn:SetShown(not db.locked)
 end
 
@@ -4311,6 +4644,7 @@ local function ApplyLock()
     end
     if ns.FlightSetLocked then pcall(ns.FlightSetLocked, db.locked) end
     if ns.StanceSetLocked then pcall(ns.StanceSetLocked, db.locked) end
+    if ns.BarsSetLocked then pcall(ns.BarsSetLocked, db.locked) end
     if ns.SocialSetLocked then pcall(ns.SocialSetLocked, db.locked) end
     if ns.LootSetLocked then pcall(ns.LootSetLocked, db.locked) end
     UpdateAll()
@@ -4348,6 +4682,7 @@ function ns.ApplyPartySelf()
             f:SetScript("OnDragStop", StopDrag)
             f.mover:SetScript("OnDragStart", function() StartDrag(f) end)
             f.mover:SetScript("OnDragStop", function() StopDrag(f) end)
+            f.mover:HookScript("OnMouseDown", function() ns.SelectFrame(f) end) -- arrow-key nudging
             for _, t in ipairs(f.panel) do t:SetShown(db.background) end
             f:Hide()
         else
@@ -4659,6 +4994,7 @@ local function Help()
     print("  /sao changelog   - what's new in this version")
     print("  /sao flight      - timer bar while on a flight path (now " .. (db.flightTimer ~= false and "on" or "off") .. ")")
     print("  /sao stance      - SAO stance / form bar (now " .. ((ns.IsStanceEnabled and ns.IsStanceEnabled()) and "on" or "off") .. ")")
+    print("  /sao bars        - SAO action bars (now " .. ((ns.BarsIsEnabled and ns.BarsIsEnabled()) and "on" or "off") .. ", needs /reload); bars fade / grid / reset")
     print("  /sao totems      - SAO totem bar with timers (now " .. ((ns.IsTotemEnabled and ns.IsTotemEnabled()) and "on" or "off") .. ")")
     print("  /sao whisper     - SAO popup when someone whispers you (now " .. (db.whisperPopup ~= false and "on" or "off") .. "); /sao whispertest previews it")
     print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
@@ -4682,7 +5018,7 @@ local function Help()
     print("  /sao blizz   - toggle hiding Blizzard's unit and raid frames (now " .. (db.hideBlizzard and "hidden" or "shown") .. ", reloads)")
     print("  /sao grid    - show grid while unlocked (now " .. (db.grid and "on" or "off") .. ")")
     print("  /sao snap    - snap dropped frames to the grid (now " .. (db.snap and "on" or "off") .. ")")
-    print("  /sao gridsize <8-128>  - grid spacing (now " .. db.gridSize .. ")")
+    print("  /sao gridsize <4-128>  - grid spacing (now " .. db.gridSize .. ")")
     print("  /sao reset   - reset positions and scale")
     print("  /sao errors  - list errors this addon has caused (clearerrors to reset)")
     print("  /sao debug   - report what the debuff scan sees (works in combat)")
@@ -4888,10 +5224,10 @@ local function HandleCommand(msg)
         if ns.UpdateSnapButton then pcall(ns.UpdateSnapButton) end
         Print("snap to grid " .. (db.snap and "on." or "off."))
     elseif cmd == "gridsize" then
-        if n and n >= 8 and n <= 128 then
+        if n and n >= 4 and n <= 128 then
             db.gridSize = math.floor(n); UpdateGrid(); Print("grid spacing " .. db.gridSize .. ".")
         else
-            Print("grid spacing must be between 8 and 128.")
+            Print("grid spacing must be between 4 and 128.")
         end
     elseif cmd == "friendly" then
         db.friendlyPlates = not db.friendlyPlates
@@ -5048,6 +5384,29 @@ local function HandleCommand(msg)
         end)
     elseif cmd == "stance" then
         if ns.StanceToggle then ns.StanceToggle() else Print("stance bar module not loaded (see /sao errors).") end
+    elseif cmd == "bars" then
+        if not (ns.BarsToggle and ns.BarsSet and ns.BarsGet) then
+            Print("action bar module not loaded (see /sao errors).")
+        elseif arg == "fade" then
+            local on = not ns.BarsGet(nil, "fadeOOC")
+            ns.BarsSet(nil, "fadeOOC", on)
+            if ns.BarsApplyCues then pcall(ns.BarsApplyCues) end
+            Print("SAO action bars 2-5 " .. (on and "fade out of combat." or "always shown."))
+        elseif arg == "grid" then
+            local on = not ns.BarsGet(nil, "showGrid")
+            ns.BarsSet(nil, "showGrid", on)
+            Print("empty action slots " .. (on and "always shown." or "hidden."))
+        elseif arg == "reset" then
+            -- BarsReset returns "queued" when it has to wait for combat to end (it prints that itself)
+            if ns.BarsReset and ns.BarsReset() ~= "queued" then Print("SAO action bar positions and layouts reset.") end
+        else
+            local blocker = ns.BarsBlockedBy and ns.BarsBlockedBy()
+            if blocker then
+                Print("SAO action bars stay off while " .. tostring(blocker) .. " is loaded.")
+            else
+                ns.BarsToggle()
+            end
+        end
     elseif cmd == "totems" then
         if ns.TotemToggle then ns.TotemToggle() else Print("totem bar module not loaded (see /sao errors).") end
     elseif cmd == "whisper" then
@@ -5213,12 +5572,16 @@ local function HandleCommand(msg)
         db.hideBlizzard = not db.hideBlizzard
         ReloadUI()
     elseif cmd == "reset" then
+        local queuedBars
         db.pos = {}; db.scale = DEFAULTS.scale; db.raidScale = DEFAULTS.raidScale
         Layout()
-        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition", "FlightResetPosition", "StanceResetPosition" }) do
-            if ns[fn] then pcall(ns[fn]) end
+        for _, fn in ipairs({ "MeterResetPosition", "SocialResetPosition", "LootResetPosition", "FlightResetPosition", "StanceResetPosition", "BarsReset" }) do
+            if ns[fn] then
+                local ok, r = pcall(ns[fn])
+                if ok and r == "queued" then queuedBars = true end
+            end
         end
-        Print("positions reset.")
+        Print(queuedBars and "positions reset (action bars after combat)." or "positions reset.")
     elseif cmd == "" or cmd == "options" or cmd == "config" then
         ToggleOptions()
     else
@@ -5552,7 +5915,7 @@ local function Init()
         if db.tankMode then db.threatRole = "TANK" end
         db.tankMode = nil
     end
-    db.gridSize = math.max(8, math.min(128, tonumber(db.gridSize) or DEFAULTS.gridSize))
+    db.gridSize = math.max(4, math.min(128, tonumber(db.gridSize) or DEFAULTS.gridSize))
     -- 32 was the old default; with edge/center snapping a finer grid places frames better.
     if not db.gridSize16 then
         if db.gridSize == 32 then db.gridSize = 16 end
@@ -5597,6 +5960,7 @@ local function Init()
         f:SetScript("OnDragStop", StopDrag)
         f.mover:SetScript("OnDragStart", function() StartDrag(f) end)
         f.mover:SetScript("OnDragStop", function() StopDrag(f) end)
+        f.mover:HookScript("OnMouseDown", function() ns.SelectFrame(f) end) -- arrow-key nudging
         if cfg.unit ~= "player" then
             f:Hide()
         end
@@ -5632,6 +5996,7 @@ local function Init()
             pc:RegisterForDrag("LeftButton")
             pc:SetScript("OnDragStart", StartDrag)
             pc:SetScript("OnDragStop", StopDrag)
+            pc:HookScript("OnMouseDown", ns.SelectFrame) -- arrow-key nudging (hooked before the EnableMouse below)
             pc:EnableMouse(false) -- (drag scripts turn mouse on; only while unlocked, see below)
             for e in pairs(CAST_EVENTS) do pcall(pc.RegisterUnitEvent, pc, e, "player") end
             pc:SetScript("OnEvent", function(self, event)
@@ -5718,6 +6083,7 @@ local function Init()
     end
     raidAnchor:SetScript("OnDragStart", StartDrag)
     raidAnchor:SetScript("OnDragStop", StopDrag)
+    raidAnchor:HookScript("OnMouseDown", ns.SelectFrame) -- arrow-key nudging (mouse set by ApplyLock below)
 
     for _, it in ipairs({ { Layout, "layout" }, { HideBlizzard, "hide Blizzard frames" },
         { ApplyBackground, "background" }, { ApplyLock, "lock" } }) do
