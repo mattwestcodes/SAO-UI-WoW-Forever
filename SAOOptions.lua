@@ -689,11 +689,6 @@ local function BuildExtras(p)
         Saved("rareNotice", true), Cmd("rarenotice"))
     Toggle(p, "Chime with the rare notice", "Plays a chime along with the notice",
         Saved("rareSound", true), Cmd("raresound"))
-    Toggle(p, "Whisper popup", "SAO message card when someone whispers you",
-        Saved("whisperPopup", true), Cmd("whisper"), function() return ns.WhisperToggle ~= nil end)
-    ButtonRow(p, {
-        { "Preview whisper popup", 170, Cmd("whispertest") },
-    })
 
     Header(p, "Bars")
     Toggle(p, "SAO stance bar", "Forms, stances and stealth in a movable SAO bar",

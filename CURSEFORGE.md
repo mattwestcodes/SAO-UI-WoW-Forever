@@ -16,10 +16,10 @@
 - Show yourself in the frames: your own frame at the top of the party column (optional) and a switch to leave yourself out of the raid frames (/sao partyself, /sao raidself).
 - Pet frames: small pet bars under party members and pet frames below the raid groups, clickable and Clique-ready (/sao partypets, /sao raidpets).
 - Player cast bar can be SAO, Blizzard's or none, and the target and focus cast bars can be switched off (/sao castbar, /sao targetcast, /sao focuscast).
-- ...and 5 more (full list in the changelog)
+- ...and 4 more (full list in the changelog)
 
 ### New commands
-- `/sao leader`, `/sao faction`, `/sao race`, `/sao partyself`, `/sao raidself`, `/sao partypets`, `/sao raidpets`, `/sao targetcast`, `/sao focuscast`, `/sao stance`, `/sao totems`, `/sao whisper`, `/sao whispertest`
+- `/sao leader`, `/sao faction`, `/sao race`, `/sao partyself`, `/sao raidself`, `/sao partypets`, `/sao raidpets`, `/sao targetcast`, `/sao focuscast`, `/sao stance`, `/sao totems`
 - `/sao bars` turns the SAO action bars on or off (takes effect after a /reload); `/sao bars fade`, `/sao bars grid`, `/sao bars reset`
 - `/sao reset` also puts the SAO action bars back in their default spots (positions only; `/sao bars reset` resets their layouts too)
 - `/sao castbar` now cycles SAO / Blizzard / none (or `/sao castbar sao|blizzard|none`)

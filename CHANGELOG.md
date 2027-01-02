@@ -15,13 +15,12 @@
 - Pet frames: small pet bars under party members and pet frames below the raid groups, clickable and Clique-ready (/sao partypets, /sao raidpets).
 - Player cast bar can be SAO, Blizzard's or none, and the target and focus cast bars can be switched off (/sao castbar, /sao targetcast, /sao focuscast).
 - SAO stance bar for forms, stances and stealth, and an SAO totem bar with timers - both movable while unlocked (/sao stance, /sao totems).
-- SAO whisper popup: a message card with the sender and message when someone whispers you; press your reply key to answer (/sao whisper, /sao whispertest).
 - Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
 - Rare notice is clickable: click it to target the rare (when it's in range) and mark it with a skull. Works out of combat; if the rare shows up mid-fight, it becomes clickable once combat ends. The notice now stays up for 8 seconds.
 - Shields on healthy targets: when a shield is bigger than the missing health, the whole shield now shows over the health bar from the right end, so you can see how much is left.
 
 **New commands**
-- `/sao leader`, `/sao faction`, `/sao race`, `/sao partyself`, `/sao raidself`, `/sao partypets`, `/sao raidpets`, `/sao targetcast`, `/sao focuscast`, `/sao stance`, `/sao totems`, `/sao whisper`, `/sao whispertest`
+- `/sao leader`, `/sao faction`, `/sao race`, `/sao partyself`, `/sao raidself`, `/sao partypets`, `/sao raidpets`, `/sao targetcast`, `/sao focuscast`, `/sao stance`, `/sao totems`
 - `/sao bars` turns the SAO action bars on or off (takes effect after a /reload); `/sao bars fade`, `/sao bars grid`, `/sao bars reset`
 - `/sao reset` also puts the SAO action bars back in their default spots (positions only; `/sao bars reset` resets their layouts too)
 - `/sao castbar` now cycles SAO / Blizzard / none (or `/sao castbar sao|blizzard|none`)

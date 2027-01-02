@@ -5058,7 +5058,6 @@ local function Help()
     print("  /sao bars        - SAO action bars on / off (" .. (barsOn and "on" or "off")
         .. (barsPending and " after /reload" or "; changes need /reload") .. "); bars fade / grid / reset")
     print("  /sao totems      - SAO totem bar with timers (now " .. ((ns.IsTotemEnabled and ns.IsTotemEnabled()) and "on" or "off") .. ")")
-    print("  /sao whisper     - SAO popup when someone whispers you (now " .. (db.whisperPopup ~= false and "on" or "off") .. "); /sao whispertest previews it")
     print("  /sao minimap     - show / hide the minimap button (now " .. (db.minimapButton ~= false and "shown" or "hidden") .. ")")
     print("  /sao rarenotice  - \"Rare enemy detected\" notice when a rare appears (now " .. (db.rareNotice ~= false and "on" or "off") .. ")")
     print("  /sao raresound   - chime with the rare notice (now " .. (db.rareSound ~= false and "on" or "off") .. ")")
@@ -5174,7 +5173,6 @@ local function HandleCommand(msg)
         errors = true, meter = true, meterdebug = true, social = true, changelog = true, news = true,
         minimap = true, casttime = true, rarenotice = true, raresound = true, flight = true,
         mouse = true, clicks = true, blockers = true, under = true, hplag = true, smooth = true,
-        whisper = true, whispertest = true,
         threat = true, clearerrors = true, meterreset = true, leader = true,
         faction = true, race = true, targetcast = true, focuscast = true } -- "blockers fix" is refused in combat below
     if not combatOK[cmd] and InCombatLockdown() then
@@ -5471,10 +5469,6 @@ local function HandleCommand(msg)
         end
     elseif cmd == "totems" then
         if ns.TotemToggle then ns.TotemToggle() else Print("totem bar module not loaded (see /sao errors).") end
-    elseif cmd == "whisper" then
-        if ns.WhisperToggle then ns.WhisperToggle() else Print("whisper popup module not loaded (see /sao errors).") end
-    elseif cmd == "whispertest" then
-        if ns.WhisperTest then ns.WhisperTest() end
     elseif cmd == "flight" then
         local on = ns.FlightToggle and ns.FlightToggle()
         Print("flight timer " .. (on and "on." or "off."))

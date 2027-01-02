@@ -15,12 +15,11 @@ ns.CHANGELOG_TEXT = [=[
   • Pet frames: small pet bars under party members and pet frames below the raid groups, clickable and Clique-ready (/sao partypets, /sao raidpets).
   • Player cast bar can be SAO, Blizzard's or none, and the target and focus cast bars can be switched off (/sao castbar, /sao targetcast, /sao focuscast).
   • SAO stance bar for forms, stances and stealth, and an SAO totem bar with timers - both movable while unlocked (/sao stance, /sao totems).
-  • SAO whisper popup: a message card with the sender and message when someone whispers you; press your reply key to answer (/sao whisper, /sao whispertest).
   • Leader marker: a crown on the party or raid leader's frame, and an assist marker on raid assistants (/sao leader).
   • Rare notice is clickable: click it to target the rare (when it's in range) and mark it with a skull. Works out of combat; if the rare shows up mid-fight, it becomes clickable once combat ends. The notice now stays up for 8 seconds.
   • Shields on healthy targets: when a shield is bigger than the missing health, the whole shield now shows over the health bar from the right end, so you can see how much is left.
 |cffffffffNEW COMMANDS|r
-  • |cffffd27f/sao leader|r, |cffffd27f/sao faction|r, |cffffd27f/sao race|r, |cffffd27f/sao partyself|r, |cffffd27f/sao raidself|r, |cffffd27f/sao partypets|r, |cffffd27f/sao raidpets|r, |cffffd27f/sao targetcast|r, |cffffd27f/sao focuscast|r, |cffffd27f/sao stance|r, |cffffd27f/sao totems|r, |cffffd27f/sao whisper|r, |cffffd27f/sao whispertest|r
+  • |cffffd27f/sao leader|r, |cffffd27f/sao faction|r, |cffffd27f/sao race|r, |cffffd27f/sao partyself|r, |cffffd27f/sao raidself|r, |cffffd27f/sao partypets|r, |cffffd27f/sao raidpets|r, |cffffd27f/sao targetcast|r, |cffffd27f/sao focuscast|r, |cffffd27f/sao stance|r, |cffffd27f/sao totems|r
   • |cffffd27f/sao bars|r turns the SAO action bars on or off (takes effect after a /reload); |cffffd27f/sao bars fade|r, |cffffd27f/sao bars grid|r, |cffffd27f/sao bars reset|r
   • |cffffd27f/sao reset|r also puts the SAO action bars back in their default spots (positions only; |cffffd27f/sao bars reset|r resets their layouts too)
   • |cffffd27f/sao castbar|r now cycles SAO / Blizzard / none (or |cffffd27f/sao castbar sao||blizzard||none|r)
